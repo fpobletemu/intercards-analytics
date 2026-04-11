@@ -27,7 +27,7 @@ def df_inventario():
     """DataFrame de inventario sintético con 4 variantes."""
     return pd.DataFrame({
         "nombre":         ["Pokemon A", "Pokemon A", "Pokemon B", "Pokemon C"],
-        "idioma":         ["EN",        "ESP",       "EN",        "ESP"],
+        "prop1_valor":     ["EN",        "ESP",       "EN",        "ESP"],
         "stock_mirador":  [5,           2,           0,           1],
         "stock_centro":   [3,           1,           0,           2],
         "stock_total":    [8,           3,           0,           3],
@@ -43,7 +43,7 @@ def df_conteo_base():
     """DataFrame de conteo con diferencias conocidas."""
     return pd.DataFrame({
         "nombre":          ["Pokemon A", "Pokemon A", "Pokemon B"],
-        "idioma":          ["EN",        "ESP",       "EN"],
+        "prop1_valor":      ["EN",        "ESP",       "EN"],
         "conteo_mirador":  [4,           2,           1],
         "conteo_centro":   [3,           0,           0],
     })
@@ -56,7 +56,7 @@ def df_conteo_base():
 class TestGenerarPlantilla:
     def test_columnas_correctas(self, df_inventario):
         p = generar_plantilla(df_inventario)
-        assert list(p.columns) == ["nombre", "idioma", "conteo_mirador", "conteo_centro"]
+        assert list(p.columns) == ["nombre", "prop1_valor", "conteo_mirador", "conteo_centro"]
 
     def test_filas_coinciden_con_inventario(self, df_inventario):
         p = generar_plantilla(df_inventario)
@@ -70,7 +70,7 @@ class TestGenerarPlantilla:
     def test_nombres_preservados(self, df_inventario):
         p = generar_plantilla(df_inventario)
         assert list(p["nombre"]) == list(df_inventario["nombre"])
-        assert list(p["idioma"]) == list(df_inventario["idioma"])
+        assert list(p["prop1_valor"]) == list(df_inventario["prop1_valor"])
 
 
 # ---------------------------------------------------------------------------
@@ -79,14 +79,14 @@ class TestGenerarPlantilla:
 
 class TestParsearConteo:
     def test_csv_punto_y_coma(self):
-        csv = b"nombre;idioma;conteo_mirador;conteo_centro\nProd A;EN;5;3\n"
+        csv = b"nombre;prop1_valor;conteo_mirador;conteo_centro\nProd A;EN;5;3\n"
         df = parsear_conteo(csv)
         assert len(df) == 1
         assert df.iloc[0]["nombre"] == "Prod A"
         assert df.iloc[0]["conteo_mirador"] == 5
 
     def test_csv_coma(self):
-        csv = b"nombre,idioma,conteo_mirador,conteo_centro\nProd A,EN,5,3\n"
+        csv = b"nombre,prop1_valor,conteo_mirador,conteo_centro\nProd A,EN,5,3\n"
         df = parsear_conteo(csv)
         assert len(df) == 1
         assert df.iloc[0]["conteo_mirador"] == 5
@@ -96,39 +96,39 @@ class TestParsearConteo:
         with pytest.raises(ValueError, match="nombre"):
             parsear_conteo(csv)
 
-    def test_columna_faltante_idioma_no_falla(self):
+    def test_columna_faltante_prop1_no_falla(self):
         csv = b"nombre;lang;conteo_mirador;conteo_centro\nA;EN;1;2\n"
         df = parsear_conteo(csv)
         assert len(df) == 1
-        assert "idioma" not in df.columns
+        assert "prop1_valor" not in df.columns
 
     def test_conteo_sin_columnas_opcionales(self):
-        csv = b"nombre;idioma\nProd A;EN\n"
+        csv = b"nombre;prop1_valor\nProd A;EN\n"
         df = parsear_conteo(csv)
         assert pd.isna(df.iloc[0]["conteo_mirador"])
         assert pd.isna(df.iloc[0]["conteo_centro"])
 
     def test_encoding_latin1(self):
-        csv = "nombre;idioma;conteo_mirador;conteo_centro\nPokémon A;EN;5;3\n".encode("latin-1")
+        csv = "nombre;prop1_valor;conteo_mirador;conteo_centro\nPokémon A;EN;5;3\n".encode("latin-1")
         df = parsear_conteo(csv)
         assert df.iloc[0]["nombre"] == "Pokémon A"
 
     def test_encoding_utf8_bom(self):
-        csv = b"\xef\xbb\xbfnombre;idioma;conteo_mirador;conteo_centro\nProd A;EN;5;3\n"
+        csv = b"\xef\xbb\xbfnombre;prop1_valor;conteo_mirador;conteo_centro\nProd A;EN;5;3\n"
         df = parsear_conteo(csv)
         assert "nombre" in df.columns
 
     def test_conteo_vacio_es_nan(self):
-        csv = b"nombre;idioma;conteo_mirador;conteo_centro\nProd A;EN;;3\n"
+        csv = b"nombre;prop1_valor;conteo_mirador;conteo_centro\nProd A;EN;;3\n"
         df = parsear_conteo(csv)
         assert pd.isna(df.iloc[0]["conteo_mirador"])
         assert df.iloc[0]["conteo_centro"] == 3
 
     def test_espacios_en_nombres_normalizados(self):
-        csv = b"nombre;idioma;conteo_mirador;conteo_centro\n  Prod A  ; EN ;5;3\n"
+        csv = b"nombre;prop1_valor;conteo_mirador;conteo_centro\n  Prod A  ; EN ;5;3\n"
         df = parsear_conteo(csv)
         assert df.iloc[0]["nombre"] == "Prod A"
-        assert df.iloc[0]["idioma"] == "EN"
+        assert df.iloc[0]["prop1_valor"] == "EN"
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +143,7 @@ class TestCompararConteo:
     def test_diferencias_calculadas(self, df_inventario, df_conteo_base):
         comp = comparar_conteo(df_inventario, df_conteo_base)
         # Pokemon A EN: mirador 5->4 = -1, centro 3->3 = 0
-        pa_en = comp[comp["idioma"] == "EN"].iloc[0]
+        pa_en = comp[comp["prop1_valor"] == "EN"].iloc[0]
         assert pa_en["dif_mirador"] == -1
         assert pa_en["dif_centro"] == 0
         assert pa_en["dif_total"] == -1
@@ -151,7 +151,7 @@ class TestCompararConteo:
     def test_stock_faltante(self, df_inventario, df_conteo_base):
         comp = comparar_conteo(df_inventario, df_conteo_base)
         # Pokemon A ESP: mirador 2->2 = 0, centro 1->0 = -1
-        pa_esp = comp[(comp["nombre"] == "Pokemon A") & (comp["idioma"] == "ESP")].iloc[0]
+        pa_esp = comp[(comp["nombre"] == "Pokemon A") & (comp["prop1_valor"] == "ESP")].iloc[0]
         assert pa_esp["dif_centro"] == -1
 
     def test_stock_sobrante(self, df_inventario, df_conteo_base):
@@ -164,7 +164,7 @@ class TestCompararConteo:
     def test_sin_match_devuelve_vacio(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["Producto Inexistente"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "conteo_mirador": [5],
             "conteo_centro": [3],
         })
@@ -174,7 +174,7 @@ class TestCompararConteo:
     def test_match_case_insensitive(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["pokemon a"],
-            "idioma": ["en"],
+            "prop1_valor": ["en"],
             "conteo_mirador": [10],
             "conteo_centro": [5],
         })
@@ -185,7 +185,7 @@ class TestCompararConteo:
     def test_columnas_resultado(self, df_inventario, df_conteo_base):
         comp = comparar_conteo(df_inventario, df_conteo_base)
         esperadas = [
-            "nombre", "idioma", "stock_mirador", "stock_centro", "stock_total",
+            "nombre", "prop1_valor", "stock_mirador", "stock_centro", "stock_total",
             "conteo_mirador", "conteo_centro", "conteo_total",
             "dif_mirador", "dif_centro", "dif_total", "idx_inv",
         ]
@@ -207,7 +207,7 @@ class TestCompararConteo:
     def test_conteo_parcial_solo_mirador(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["Pokemon A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "conteo_mirador": [10],
             "conteo_centro": [float("nan")],
         })
@@ -219,7 +219,7 @@ class TestCompararConteo:
     def test_sin_diferencia_dif_es_cero(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["Pokemon A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "conteo_mirador": [5],
             "conteo_centro": [3],
         })
@@ -228,17 +228,17 @@ class TestCompararConteo:
         assert comp.iloc[0]["dif_centro"] == 0
         assert comp.iloc[0]["dif_total"] == 0
 
-    def test_idioma_vacio_matchea(self):
+    def test_prop1_vacio_matchea(self):
         inv = pd.DataFrame({
             "nombre": ["Producto X"],
-            "idioma": [""],
+            "prop1_valor": [""],
             "stock_mirador": [5],
             "stock_centro": [3],
             "stock_total": [8],
         })
         conteo = pd.DataFrame({
             "nombre": ["Producto X"],
-            "idioma": [""],
+            "prop1_valor": [""],
             "conteo_mirador": [10],
             "conteo_centro": [5],
         })
@@ -261,7 +261,7 @@ class TestValidarMatching:
     def test_ninguno_matchea(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["Producto X", "Producto Y"],
-            "idioma": ["EN", "ESP"],
+            "prop1_valor": ["EN", "ESP"],
             "conteo_mirador": [1, 2],
             "conteo_centro": [3, 4],
         })
@@ -273,7 +273,7 @@ class TestValidarMatching:
     def test_match_parcial(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["Pokemon A", "Producto X"],
-            "idioma": ["EN", "EN"],
+            "prop1_valor": ["EN", "EN"],
             "conteo_mirador": [5, 1],
             "conteo_centro": [3, 2],
         })
@@ -286,7 +286,7 @@ class TestValidarMatching:
     def test_match_case_insensitive(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["pokemon a"],
-            "idioma": ["en"],
+            "prop1_valor": ["en"],
             "conteo_mirador": [5],
             "conteo_centro": [3],
         })
@@ -304,24 +304,24 @@ class TestValidarMatching:
     def test_unmatched_no_tiene_idx_inv(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["Producto X"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "conteo_mirador": [1],
             "conteo_centro": [2],
         })
         v = validar_matching(df_inventario, conteo)
         assert "idx_inv" not in v["unmatched"].columns
 
-    def test_idioma_vacio_matchea(self):
+    def test_prop1_vacio_matchea(self):
         inv = pd.DataFrame({
             "nombre": ["Producto X"],
-            "idioma": [""],
+            "prop1_valor": [""],
             "stock_mirador": [5],
             "stock_centro": [3],
             "stock_total": [8],
         })
         conteo = pd.DataFrame({
             "nombre": ["Producto X"],
-            "idioma": [""],
+            "prop1_valor": [""],
             "conteo_mirador": [10],
             "conteo_centro": [5],
         })
@@ -375,7 +375,7 @@ class TestValidarMatchingSugerencias:
     def test_unmatched_tiene_columna_sugerencia(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["Pokemn A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "conteo_mirador": [5],
             "conteo_centro": [3],
         })
@@ -386,7 +386,7 @@ class TestValidarMatchingSugerencias:
     def test_sugerencia_correcta(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["Pokemn A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "conteo_mirador": [5],
             "conteo_centro": [3],
         })
@@ -397,7 +397,7 @@ class TestValidarMatchingSugerencias:
     def test_sin_sugerencia_queda_vacio(self, df_inventario):
         conteo = pd.DataFrame({
             "nombre": ["ZZZZZZZZZZZ"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "conteo_mirador": [1],
             "conteo_centro": [1],
         })
@@ -415,34 +415,34 @@ class TestValidarMatchingSugerencias:
 # ---------------------------------------------------------------------------
 
 class TestDetectarVariantes:
-    def test_solo_idioma(self):
-        df = pd.DataFrame({"nombre": ["A"], "idioma": ["EN"], "stock_mirador": [1]})
-        assert _detectar_variantes(df) == ["idioma"]
+    def test_solo_prop1(self):
+        df = pd.DataFrame({"nombre": ["A"], "prop1_valor": ["EN"], "stock_mirador": [1]})
+        assert _detectar_variantes(df) == ["prop1_valor"]
 
-    def test_idioma_y_prop2(self):
+    def test_prop1_y_prop2(self):
         df = pd.DataFrame({
             "nombre": ["A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "prop2_valor": ["Charizard"],
         })
-        assert _detectar_variantes(df) == ["idioma", "prop2_valor"]
+        assert _detectar_variantes(df) == ["prop1_valor", "prop2_valor"]
 
     def test_tres_variantes(self):
         df = pd.DataFrame({
             "nombre": ["A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "prop2_valor": ["Charizard"],
             "prop3_valor": ["Holo"],
         })
-        assert _detectar_variantes(df) == ["idioma", "prop2_valor", "prop3_valor"]
+        assert _detectar_variantes(df) == ["prop1_valor", "prop2_valor", "prop3_valor"]
 
     def test_columna_vacia_excluida(self):
         df = pd.DataFrame({
             "nombre": ["A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "prop2_valor": [""],
         })
-        assert _detectar_variantes(df) == ["idioma"]
+        assert _detectar_variantes(df) == ["prop1_valor"]
 
     def test_sin_variantes(self):
         df = pd.DataFrame({"nombre": ["A"], "stock_mirador": [1]})
@@ -455,18 +455,18 @@ class TestBuildKey:
         keys = _build_key(df, [])
         assert keys.iloc[0] == "pokemon a"
 
-    def test_nombre_e_idioma(self):
-        df = pd.DataFrame({"nombre": ["Pokemon A"], "idioma": ["EN"]})
-        keys = _build_key(df, ["idioma"])
+    def test_nombre_e_prop1(self):
+        df = pd.DataFrame({"nombre": ["Pokemon A"], "prop1_valor": ["EN"]})
+        keys = _build_key(df, ["prop1_valor"])
         assert keys.iloc[0] == "pokemon a|en"
 
     def test_multiples_variantes(self):
         df = pd.DataFrame({
             "nombre": ["Pokemon A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "prop2_valor": ["Charizard"],
         })
-        keys = _build_key(df, ["idioma", "prop2_valor"])
+        keys = _build_key(df, ["prop1_valor", "prop2_valor"])
         assert keys.iloc[0] == "pokemon a|en|charizard"
 
 
@@ -476,10 +476,10 @@ class TestBuildKey:
 
 @pytest.fixture
 def df_inv_multivariante():
-    """Inventario con nombre + idioma + prop2_valor."""
+    """Inventario con nombre + prop1_valor + prop2_valor."""
     return pd.DataFrame({
         "nombre":        ["Pokemon A", "Pokemon A", "Pokemon A"],
-        "idioma":        ["EN",        "EN",        "ESP"],
+        "prop1_valor":   ["EN",        "EN",        "ESP"],
         "prop2_valor":   ["Charizard", "Pikachu",   "Charizard"],
         "stock_mirador": [5,           2,            3],
         "stock_centro":  [3,           1,            2],
@@ -491,12 +491,12 @@ class TestMultiVariante:
     def test_plantilla_incluye_prop2(self, df_inv_multivariante):
         p = generar_plantilla(df_inv_multivariante)
         assert "prop2_valor" in p.columns
-        assert list(p.columns) == ["nombre", "idioma", "prop2_valor", "conteo_mirador", "conteo_centro"]
+        assert list(p.columns) == ["nombre", "prop1_valor", "prop2_valor", "conteo_mirador", "conteo_centro"]
 
     def test_matching_usa_prop2(self, df_inv_multivariante):
         conteo = pd.DataFrame({
             "nombre": ["Pokemon A", "Pokemon A"],
-            "idioma": ["EN", "EN"],
+            "prop1_valor": ["EN", "EN"],
             "prop2_valor": ["Charizard", "Pikachu"],
             "conteo_mirador": [4, 3],
             "conteo_centro": [3, 1],
@@ -507,15 +507,15 @@ class TestMultiVariante:
         assert "prop2_valor" in v["cols_variantes"]
 
     def test_matching_sin_prop2_en_conteo(self, df_inv_multivariante):
-        """Si el conteo no tiene prop2_valor, matchea solo por nombre+idioma."""
+        """Si el conteo no tiene prop2_valor, matchea solo por nombre+prop1_valor."""
         conteo = pd.DataFrame({
             "nombre": ["Pokemon A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "conteo_mirador": [4],
             "conteo_centro": [3],
         })
         v = validar_matching(df_inv_multivariante, conteo)
-        # Sin prop2_valor en conteo, key es nombre|idioma → Pokemon A EN
+        # Sin prop2_valor en conteo, key es nombre|prop1_valor → Pokemon A EN
         # matchea con las 2 filas Pokemon A EN del inventario
         assert v["total_matched"] == 2
         assert v["total_unmatched"] == 0
@@ -523,7 +523,7 @@ class TestMultiVariante:
     def test_matching_prop2_incorrecto_no_matchea(self, df_inv_multivariante):
         conteo = pd.DataFrame({
             "nombre": ["Pokemon A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "prop2_valor": ["Bulbasaur"],
             "conteo_mirador": [4],
             "conteo_centro": [3],
@@ -535,7 +535,7 @@ class TestMultiVariante:
     def test_comparar_con_prop2(self, df_inv_multivariante):
         conteo = pd.DataFrame({
             "nombre": ["Pokemon A", "Pokemon A"],
-            "idioma": ["EN", "EN"],
+            "prop1_valor": ["EN", "EN"],
             "prop2_valor": ["Charizard", "Pikachu"],
             "conteo_mirador": [4, 3],
             "conteo_centro": [3, 1],
@@ -549,14 +549,14 @@ class TestMultiVariante:
     def test_comparar_columnas_con_prop2(self, df_inv_multivariante):
         conteo = pd.DataFrame({
             "nombre": ["Pokemon A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "prop2_valor": ["Charizard"],
             "conteo_mirador": [4],
             "conteo_centro": [3],
         })
         comp = comparar_conteo(df_inv_multivariante, conteo)
         esperadas = [
-            "nombre", "idioma", "prop2_valor",
+            "nombre", "prop1_valor", "prop2_valor",
             "stock_mirador", "stock_centro", "stock_total",
             "conteo_mirador", "conteo_centro", "conteo_total",
             "dif_mirador", "dif_centro", "dif_total", "idx_inv",
@@ -566,16 +566,16 @@ class TestMultiVariante:
     def test_cols_variantes_en_resultado(self, df_inv_multivariante):
         conteo = pd.DataFrame({
             "nombre": ["Pokemon A"],
-            "idioma": ["EN"],
+            "prop1_valor": ["EN"],
             "prop2_valor": ["Charizard"],
             "conteo_mirador": [4],
             "conteo_centro": [3],
         })
         v = validar_matching(df_inv_multivariante, conteo)
-        assert v["cols_variantes"] == ["idioma", "prop2_valor"]
+        assert v["cols_variantes"] == ["prop1_valor", "prop2_valor"]
 
     def test_parsear_conteo_con_prop2(self):
-        csv = b"nombre;idioma;prop2_valor;conteo_mirador;conteo_centro\nProd A;EN;Charizard;5;3\n"
+        csv = b"nombre;prop1_valor;prop2_valor;conteo_mirador;conteo_centro\nProd A;EN;Charizard;5;3\n"
         df = parsear_conteo(csv)
         assert "prop2_valor" in df.columns
         assert df.iloc[0]["prop2_valor"] == "Charizard"

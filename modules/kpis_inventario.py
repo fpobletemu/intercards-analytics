@@ -127,7 +127,7 @@ def productos_sin_stock(df: pd.DataFrame) -> pd.DataFrame:
         DataFrame con columnas: nombre, categorias, idioma, precio, sku
     """
     mask = df["stock_total"] == 0
-    cols = ["nombre", "categorias", "idioma", "precio", "sku", "url_id"]
+    cols = ["nombre", "categorias", "prop1_valor", "precio", "sku", "url_id"]
     return df.loc[mask, [c for c in cols if c in df.columns]].reset_index(drop=True)
 
 
@@ -167,10 +167,10 @@ def variantes_sin_costo(df: pd.DataFrame) -> pd.DataFrame:
         precio_promo, costo, categorias — ordenado por nombre, idioma.
     """
     mask = df["costo"].isna() | (df["costo"] <= 0)
-    cols = ["url_id", "nombre", "idioma", "precio", "precio_promo", "costo", "categorias"]
+    cols = ["url_id", "nombre", "prop1_valor", "precio", "precio_promo", "costo", "categorias"]
     return (
         df.loc[mask, [c for c in cols if c in df.columns]]
-        .sort_values(["nombre", "idioma"])
+        .sort_values(["nombre", "prop1_valor"])
         .reset_index(drop=True)
     )
 
@@ -190,7 +190,7 @@ def productos_bajo_stock(df: pd.DataFrame, umbral: int = 3) -> pd.DataFrame:
         DataFrame con columnas: nombre, idioma, stock_total, precio, categoria
     """
     mask = (df["stock_total"] > 0) & (df["stock_total"] <= umbral)
-    cols = ["nombre", "idioma", "stock_total", "stock_mirador", "stock_centro",
+    cols = ["nombre", "prop1_valor", "stock_total", "stock_mirador", "stock_centro",
             "precio", "categorias", "sku"]
     return (
         df.loc[mask, [c for c in cols if c in df.columns]]
@@ -221,7 +221,7 @@ def valor_en_bodega(df: pd.DataFrame) -> pd.DataFrame:
     df["margen_unitario"] = df["precio_efectivo"] - df["costo"]
     df["margen_total"]   = df["margen_unitario"] * df["stock_total"]
 
-    cols = ["nombre", "idioma", "stock_total", "precio", "precio_efectivo", "costo",
+    cols = ["nombre", "prop1_valor", "stock_total", "precio", "precio_efectivo", "costo",
             "valor_precio", "valor_costo", "margen_unitario", "margen_total",
             "categorias"]
     return (
@@ -305,6 +305,46 @@ def rotacion_inventario(
 
 
 # ---------------------------------------------------------------------------
+# Alertas de baja rotación
+# ---------------------------------------------------------------------------
+
+def alertas_baja_rotacion(
+    df_rotacion: pd.DataFrame,
+    dias_umbral: int = 90,
+) -> pd.DataFrame:
+    """
+    Filtra productos de baja rotación que requieren atención comercial.
+
+    Un producto genera alerta cuando:
+      - ``unidades_vendidas == 0``  (sin salida en el período)
+      - ``dias_para_agotarse > dias_umbral``  (ritmo de venta demasiado lento)
+
+    La columna ``dias_para_agotarse`` puede ser NaN (productos sin ventas cuyo
+    tiempo de agotamiento es infinito); esos casos se incluyen siempre.
+
+    Parameters
+    ----------
+    df_rotacion : DataFrame, output de ``rotacion_inventario()``.
+    dias_umbral : Umbral de días de cobertura. Default 90.
+
+    Returns
+    -------
+    DataFrame con las mismas columnas que df_rotacion más ``accion_sugerida``,
+    ordenado por ``unidades_vendidas`` ascendente.
+    """
+    if df_rotacion.empty:
+        return df_rotacion.assign(accion_sugerida=pd.Series(dtype="str"))
+
+    mask_sin_ventas = df_rotacion["unidades_vendidas"] == 0
+    mask_lento      = df_rotacion["dias_para_agotarse"].isna() | (
+        df_rotacion["dias_para_agotarse"] > dias_umbral
+    )
+    df_alertas = df_rotacion[mask_sin_ventas | mask_lento].copy()
+    df_alertas["accion_sugerida"] = "Liquidar"
+    return df_alertas.sort_values("unidades_vendidas").reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
 # Variantes por producto
 # ---------------------------------------------------------------------------
 
@@ -319,7 +359,7 @@ def variantes_por_producto(df: pd.DataFrame) -> pd.DataFrame:
         df.groupby("nombre")
         .agg(
             num_variantes=("url_id", "count"),
-            idiomas=("idioma", lambda s: " / ".join(s.dropna().unique())),
+            prop1_vals=("prop1_valor", lambda s: " / ".join(s.dropna().unique())),
             stock_total=("stock_total", "sum"),
             precio_base=("precio", "min"),
         )

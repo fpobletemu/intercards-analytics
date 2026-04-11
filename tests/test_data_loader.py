@@ -269,7 +269,7 @@ def csv_inventario_temp(tmp_path):
 
 class TestCargarInventario:
     COLUMNAS_OBLIGATORIAS = [
-        "url_id", "nombre", "idioma", "categorias",
+        "url_id", "nombre", "prop1_valor", "categorias",
         "precio", "costo", "stock_mirador", "stock_centro", "stock_total",
     ]
 

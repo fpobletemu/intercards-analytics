@@ -105,7 +105,7 @@ def df_inventario():
     data = {
         "url_id":           ["pa",               "pa",               "pb",               "pc"],
         "nombre":           ["Pokemon A",         "Pokemon A",        "Pokemon B",        "Pokemon C"],
-        "idioma":           ["EN",               "ESP",              "EN",               "ESP"],
+        "prop1_valor":      ["EN",               "ESP",              "EN",               "ESP"],
         "categorias":       [
             "TCG > Pokemon > Inglés",
             "TCG > Pokemon > Español",

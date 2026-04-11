@@ -43,7 +43,7 @@ COLUMNAS_EXPORTAR = {
     "nombre":           "Nombre",
     "categorias":       "Categorías",
     "prop1_nombre":     "Nombre de propiedad 1",
-    "idioma":           "Valor de propiedad 1",
+    "prop1_valor":       "Valor de propiedad 1",
     "prop2_nombre":     "Nombre de propiedad 2",
     "prop2_valor":      "Valor de propiedad 2",
     "prop3_nombre":     "Nombre de propiedad 3",
@@ -74,7 +74,7 @@ COLUMNAS_EXPORTAR = {
 
 # Columnas que se muestran en la tabla de edición (las más relevantes)
 COLUMNAS_EDITOR = [
-    "nombre", "idioma", "categorias",
+    "nombre", "prop1_valor", "prop2_valor", "prop3_valor", "categorias",
     "precio", "precio_promo", "costo",
     "stock_mirador", "stock_centro", "stock_total",
     "peso_kg", "alto_cm", "ancho_cm", "profundidad_cm",
@@ -84,7 +84,9 @@ COLUMNAS_EDITOR = [
 # Configuración de columnas para st.data_editor
 CONFIG_COLUMNAS = {
     "nombre":          st.column_config.TextColumn("Nombre", width="large"),
-    "idioma":          st.column_config.SelectboxColumn("Prop. 1", options=["EN", "ESP", ""], width="small"),
+    "prop1_valor":     st.column_config.TextColumn("Prop. 1", width="small"),
+    "prop2_valor":     st.column_config.TextColumn("Prop. 2", width="small"),
+    "prop3_valor":     st.column_config.TextColumn("Prop. 3", width="small"),
     "categorias":      st.column_config.TextColumn("Categorías", width="large"),
     "precio":          st.column_config.NumberColumn("Precio", format="$%d", min_value=0),
     "precio_promo":    st.column_config.NumberColumn("Precio Promo", format="$%d", min_value=0),
@@ -116,7 +118,19 @@ _GRUPOS_CAMPOS: dict[str, dict[str, str]] = {
         "ancho_cm":       "Ancho (cm)",
         "profundidad_cm": "Profundidad (cm)",
     },
+    "🔤 Propiedades": {
+        "prop1_valor": "Prop. 1",
+        "prop2_valor": "Prop. 2",
+        "prop3_valor": "Prop. 3",
+    },
+    "🏷️ Categorías / SKU": {
+        "categorias": "Categorías",
+        "sku":        "SKU",
+    },
 }
+
+# Grupos que usan texto libre (no operaciones numéricas)
+_GRUPOS_TEXTO: set[str] = {"🔤 Propiedades", "🏷️ Categorías / SKU"}
 
 
 # ---------------------------------------------------------------------------
@@ -217,10 +231,21 @@ def render_editor(df_inv: pd.DataFrame, snapshot_id: int = 0) -> pd.DataFrame:
             st.session_state.pop("df_inv_editado", None)
             st.rerun()
 
-    # ---- Filtros fila 1: nombre, idioma, sin stock ----------------------
-    opciones_idioma = ["Todos"] + sorted(df_inv["idioma"].dropna().unique().tolist())
+    # ---- Etiquetas de propiedades -------------------------------------
+    def _prop_label(n: int) -> str:
+        col = f"prop{n}_nombre"
+        if col in df_inv.columns:
+            v = df_inv[col].replace("", None).dropna()
+            if not v.empty:
+                return str(v.iloc[0])
+        return f"Prop. {n}"
 
-    fcol1, fcol2, fcol3 = st.columns([3, 2, 1])
+    _p1_label = _prop_label(1)
+    _p2_label = _prop_label(2)
+    _p3_label = _prop_label(3)
+
+    # ---- Filtros fila 1: nombre + sin stock ----------------------------
+    fcol1, fcol2 = st.columns([5, 1])
     with fcol1:
         filtro_nombre = st.text_input(
             "🔍 Buscar por nombre", "",
@@ -228,11 +253,9 @@ def render_editor(df_inv: pd.DataFrame, snapshot_id: int = 0) -> pd.DataFrame:
             key="ed_filtro_nombre",
         )
     with fcol2:
-        filtro_idioma = st.selectbox("🌐 Idioma", opciones_idioma, key="ed_filtro_idioma")
-    with fcol3:
         mostrar_sin_stock = st.checkbox("Sin stock", value=False, key="ed_filtro_sinstock")
 
-    # ---- Filtros fila 2: 3 niveles de categoría (cascading) -------------
+    # ---- Filtros fila 2: categorías cascading (3 niveles) ---------------
     _niv1_cur = st.session_state.get("ed_filtro_niv1", "Todas")
     _niv2_cur = st.session_state.get("ed_filtro_niv2", "Todas")
 
@@ -246,33 +269,81 @@ def render_editor(df_inv: pd.DataFrame, snapshot_id: int = 0) -> pd.DataFrame:
         if _niv1_cur != "Todas" and _niv2_cur != "Todas" else ["Todas"]
     )
 
-    # Resetear selecciones descendientes si quedaron fuera de las opciones válidas
     for _key, _opts in [("ed_filtro_niv2", opciones_niv2), ("ed_filtro_niv3", opciones_niv3)]:
         if st.session_state.get(_key, "Todas") not in _opts:
             st.session_state.pop(_key, None)
 
     ncol1, ncol2, ncol3 = st.columns(3)
     with ncol1:
-        filtro_niv1 = st.selectbox("🗂️ Nivel 1", opciones_niv1, key="ed_filtro_niv1")
+        filtro_niv1 = st.selectbox("🗂️ Categoría nivel 1", opciones_niv1, key="ed_filtro_niv1")
     with ncol2:
         filtro_niv2 = st.selectbox(
-            "🗂️ Nivel 2", opciones_niv2, key="ed_filtro_niv2",
+            "🗂️ Categoría nivel 2", opciones_niv2, key="ed_filtro_niv2",
             disabled=(filtro_niv1 == "Todas"),
         )
     with ncol3:
         filtro_niv3 = st.selectbox(
-            "🗂️ Nivel 3", opciones_niv3, key="ed_filtro_niv3",
+            "🗂️ Categoría nivel 3", opciones_niv3, key="ed_filtro_niv3",
             disabled=(filtro_niv2 == "Todas"),
         )
 
-    # ---- Aplicar filtros ------------------------------------------------
+    # ---- Filtros fila 3: propiedades 1, 2, 3 (multiselect) --------------
+    _opts_p1 = sorted(df_inv["prop1_valor"].replace("", None).dropna().unique().tolist()) \
+        if "prop1_valor" in df_inv.columns else []
+    _opts_p2 = sorted(df_inv["prop2_valor"].replace("", None).dropna().unique().tolist()) \
+        if "prop2_valor" in df_inv.columns else []
+    _opts_p3 = sorted(df_inv["prop3_valor"].replace("", None).dropna().unique().tolist()) \
+        if "prop3_valor" in df_inv.columns else []
+
+    _prop_active = [(f"🔤 {_p1_label}", _opts_p1, "ed_filtro_prop1")]
+    if _opts_p2:
+        _prop_active.append((f"🔤 {_p2_label}", _opts_p2, "ed_filtro_prop2"))
+    if _opts_p3:
+        _prop_active.append((f"🔤 {_p3_label}", _opts_p3, "ed_filtro_prop3"))
+
+    _pcols = st.columns(len(_prop_active))
+    _prop_sel: dict[str, list[str]] = {}
+    for _pcol, (_plabel, _popts, _pkey) in zip(_pcols, _prop_active):
+        with _pcol:
+            _prop_sel[_pkey] = st.multiselect(_plabel, _popts, placeholder="Todos", key=_pkey)
+
+    filtro_prop1 = _prop_sel.get("ed_filtro_prop1", [])
+    filtro_prop2 = _prop_sel.get("ed_filtro_prop2", [])
+    filtro_prop3 = _prop_sel.get("ed_filtro_prop3", [])
+
+    # ---- Filtros numéricos (precio, costo, stock) ----------------------
+    with st.expander("🔢 Filtros numéricos"):
+        _fn1, _fn2, _fn3, _fn4, _fn5, _fn6 = st.columns(6)
+        with _fn1:
+            precio_min = st.number_input("💰 Precio mín.", min_value=0, value=0,
+                                         step=1000, key="ed_filtro_precio_min")
+        with _fn2:
+            precio_max = st.number_input("💰 Precio máx.", min_value=0, value=0,
+                                         step=1000, key="ed_filtro_precio_max",
+                                         help="0 = sin límite superior")
+        with _fn3:
+            costo_min = st.number_input("🏷️ Costo mín.", min_value=0, value=0,
+                                        step=1000, key="ed_filtro_costo_min")
+        with _fn4:
+            costo_max = st.number_input("🏷️ Costo máx.", min_value=0, value=0,
+                                        step=1000, key="ed_filtro_costo_max",
+                                        help="0 = sin límite superior")
+        with _fn5:
+            stock_min = st.number_input("📦 Stock mín.", min_value=0, value=0,
+                                        step=1, key="ed_filtro_stock_min")
+        with _fn6:
+            stock_max = st.number_input("📦 Stock máx.", min_value=0, value=0,
+                                        step=1, key="ed_filtro_stock_max",
+                                        help="0 = sin límite superior")
+
+    # ---- Aplicar todos los filtros -------------------------------------
     df_filtrado = df_inv.copy()
+
     if filtro_nombre:
         df_filtrado = df_filtrado[
             df_filtrado["nombre"].str.contains(filtro_nombre, case=False, na=False)
         ]
 
-    # Construir lista de niveles activos (parar en el primer "Todas")
     _niveles_cat: list[str] = []
     for _n in [filtro_niv1, filtro_niv2, filtro_niv3]:
         if _n == "Todas":
@@ -285,16 +356,42 @@ def render_editor(df_inv: pd.DataFrame, snapshot_id: int = 0) -> pd.DataFrame:
             )
         ]
 
-    if filtro_idioma != "Todos":
-        df_filtrado = df_filtrado[df_filtrado["idioma"] == filtro_idioma]
-    if mostrar_sin_stock:
-        df_filtrado = df_filtrado[df_filtrado["stock_total"] == 0]
+    if filtro_prop1 and "prop1_valor" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["prop1_valor"].isin(filtro_prop1)]
+    if filtro_prop2 and "prop2_valor" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["prop2_valor"].isin(filtro_prop2)]
+    if filtro_prop3 and "prop3_valor" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["prop3_valor"].isin(filtro_prop3)]
 
+    if mostrar_sin_stock and "stock_total" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["stock_total"] == 0]
+    if precio_min > 0 and "precio" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["precio"] >= precio_min]
+    if precio_max > 0 and "precio" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["precio"] <= precio_max]
+    if costo_min > 0 and "costo" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["costo"] >= costo_min]
+    if costo_max > 0 and "costo" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["costo"] <= costo_max]
+    if stock_min > 0 and "stock_total" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["stock_total"] >= stock_min]
+    if stock_max > 0 and "stock_total" in df_filtrado.columns:
+        df_filtrado = df_filtrado[df_filtrado["stock_total"] <= stock_max]
+
+    # ---- Resumen del filtro -------------------------------------------
     filtros_activos = []
     if filtro_nombre:   filtros_activos.append(f'nombre contiene "{filtro_nombre}"')
-    if _niveles_cat:    filtros_activos.append(f"categoría = {' > '.join(_niveles_cat)}")
-    if filtro_idioma != "Todos": filtros_activos.append(f"idioma = {filtro_idioma}")
-    if mostrar_sin_stock:        filtros_activos.append("sin stock")
+    if _niveles_cat:    filtros_activos.append(f"cat. = {' > '.join(_niveles_cat)}")
+    if filtro_prop1:    filtros_activos.append(f"{_p1_label} ∈ {{{', '.join(filtro_prop1)}}}")
+    if filtro_prop2:    filtros_activos.append(f"{_p2_label} ∈ {{{', '.join(filtro_prop2)}}}")
+    if filtro_prop3:    filtros_activos.append(f"{_p3_label} ∈ {{{', '.join(filtro_prop3)}}}")
+    if mostrar_sin_stock: filtros_activos.append("sin stock")
+    if precio_min > 0:  filtros_activos.append(f"precio ≥ ${precio_min:,}")
+    if precio_max > 0:  filtros_activos.append(f"precio ≤ ${precio_max:,}")
+    if costo_min > 0:   filtros_activos.append(f"costo ≥ ${costo_min:,}")
+    if costo_max > 0:   filtros_activos.append(f"costo ≤ ${costo_max:,}")
+    if stock_min > 0:   filtros_activos.append(f"stock ≥ {stock_min}")
+    if stock_max > 0:   filtros_activos.append(f"stock ≤ {stock_max}")
     resumen_filtro = " · ".join(filtros_activos) if filtros_activos else "Sin filtros activos"
     st.caption(f"**{len(df_filtrado)}** de **{len(df_inv)}** variantes · {resumen_filtro}")
 
@@ -362,38 +459,50 @@ def _render_cambio_masivo(df_filtrado: pd.DataFrame, df_completo: pd.DataFrame):
                 st.caption("No hay campos disponibles para este grupo.")
                 continue
 
-            if "Precio" in grupo_label:
-                ops  = ["Establecer valor", "Aumentar %", "Reducir %"]
-                step = 1.0
-                fmt  = "%.0f"
-            elif "Stock" in grupo_label:
-                ops  = ["Establecer valor", "Aumentar cantidad", "Reducir cantidad"]
-                step = 1.0
-                fmt  = "%.0f"
-            else:
-                ops  = ["Establecer valor"]
-                step = 0.001
-                fmt  = "%.3f"
+            es_texto = grupo_label in _GRUPOS_TEXTO
 
-            mc1, mc2 = st.columns([3, 2])
-            with mc1:
-                tipo_op = st.selectbox(
-                    "Operación",
-                    ops,
-                    key=f"cm_op_{grupo_label}",
-                )
-            with mc2:
-                valor_op = st.number_input(
-                    "Valor",
-                    min_value=0.0,
-                    value=0.0,
-                    step=step,
-                    format=fmt,
+            if es_texto:
+                # Campos de texto: solo "Establecer valor" con text_input
+                valor_texto = st.text_input(
+                    "Nuevo valor (texto)",
                     key=f"cm_val_{grupo_label}",
+                    placeholder="Ingresa el valor a establecer en todas las variantes filtradas...",
                 )
+                tipo_op = "Establecer valor"
+            else:
+                # Campos numéricos: selectbox de operación + number_input
+                if "Precio" in grupo_label:
+                    ops  = ["Establecer valor", "Aumentar %", "Reducir %"]
+                    step = 1.0
+                    fmt  = "%.0f"
+                elif "Stock" in grupo_label:
+                    ops  = ["Establecer valor", "Aumentar cantidad", "Reducir cantidad"]
+                    step = 1.0
+                    fmt  = "%.0f"
+                else:
+                    ops  = ["Establecer valor"]
+                    step = 0.001
+                    fmt  = "%.3f"
+
+                mc1, mc2 = st.columns([3, 2])
+                with mc1:
+                    tipo_op = st.selectbox(
+                        "Operación",
+                        ops,
+                        key=f"cm_op_{grupo_label}",
+                    )
+                with mc2:
+                    valor_op = st.number_input(
+                        "Valor",
+                        min_value=0.0,
+                        value=0.0,
+                        step=step,
+                        format=fmt,
+                        key=f"cm_val_num_{grupo_label}",
+                    )
 
             st.markdown("**Aplicar a:**")
-            check_cols = st.columns(len(campos_disponibles))
+            check_cols = st.columns(min(len(campos_disponibles), 5))
             seleccionados: dict[str, bool] = {}
             for col_w, (campo, etiqueta) in zip(check_cols, campos_disponibles.items()):
                 with col_w:
@@ -411,25 +520,28 @@ def _render_cambio_masivo(df_filtrado: pd.DataFrame, df_completo: pd.DataFrame):
             ):
                 indices = df_filtrado.index
                 for campo in campos_aplicar:
-                    col_actual = df_completo.loc[indices, campo]
-                    if tipo_op == "Establecer valor":
-                        df_completo.loc[indices, campo] = valor_op
-                    elif tipo_op == "Aumentar %":
-                        df_completo.loc[indices, campo] = (
-                            col_actual * (1 + valor_op / 100)
-                        ).round(0)
-                    elif tipo_op == "Reducir %":
-                        df_completo.loc[indices, campo] = (
-                            col_actual * (1 - valor_op / 100)
-                        ).round(0)
-                    elif tipo_op == "Aumentar cantidad":
-                        df_completo.loc[indices, campo] = (
-                            col_actual + valor_op
-                        ).clip(lower=0)
-                    elif tipo_op == "Reducir cantidad":
-                        df_completo.loc[indices, campo] = (
-                            col_actual - valor_op
-                        ).clip(lower=0)
+                    if es_texto:
+                        df_completo.loc[indices, campo] = valor_texto
+                    else:
+                        col_actual = df_completo.loc[indices, campo]
+                        if tipo_op == "Establecer valor":
+                            df_completo.loc[indices, campo] = valor_op
+                        elif tipo_op == "Aumentar %":
+                            df_completo.loc[indices, campo] = (
+                                col_actual * (1 + valor_op / 100)
+                            ).round(0)
+                        elif tipo_op == "Reducir %":
+                            df_completo.loc[indices, campo] = (
+                                col_actual * (1 - valor_op / 100)
+                            ).round(0)
+                        elif tipo_op == "Aumentar cantidad":
+                            df_completo.loc[indices, campo] = (
+                                col_actual + valor_op
+                            ).clip(lower=0)
+                        elif tipo_op == "Reducir cantidad":
+                            df_completo.loc[indices, campo] = (
+                                col_actual - valor_op
+                            ).clip(lower=0)
 
                 campos_str = ", ".join(campos_disponibles[c] for c in campos_aplicar)
                 st.success(

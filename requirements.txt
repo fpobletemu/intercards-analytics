@@ -1,4 +1,24 @@
-streamlit>=1.32.0
-pandas>=2.0.0
-altair>=5.0.0
+# ── Core web framework ────────────────────────────────────────────────────
+streamlit>=1.45.0
+
+# ── Data processing ──────────────────────────────────────────────────────
+pandas>=2.1.0
+numpy>=1.26.0
+pyarrow>=14.0.0          # Streamlit serialisation for dataframes
+
+# ── Visualisation ────────────────────────────────────────────────────────
+altair>=5.3.0
+plotly>=5.20.0            # Optional: advanced charts
+
+# ── Date utilities ───────────────────────────────────────────────────────
+python-dateutil>=2.9.0    # relativedelta used in gastos fixed-period expansion
+
+# ── Image / assets ───────────────────────────────────────────────────────
+pillow>=10.0.0            # Logo loading (PIL.Image)
+
+# ── Dev / testing ────────────────────────────────────────────────────────
+pytest>=8.0.0
+pytest-cov>=5.0.0
+
+# ── File-watching (Streamlit hot-reload) ─────────────────────────────────
 watchdog>=4.0.0

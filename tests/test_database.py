@@ -187,6 +187,76 @@ class TestGastosDB:
         gastos = gdb.listar()
         assert gastos[0]["detalle"] == "con espacios"
 
+    # --- proyecciones -------------------------------------------------------
+
+    def test_agregar_proyeccion_guarda_flag(self):
+        gdb = GastosDB()
+        from datetime import timedelta
+        fecha_futura = (date.today() + timedelta(days=30)).isoformat()
+        gid = gdb.agregar(fecha_futura, "Proyecto publicidad", 50_000, es_proyeccion=True)
+        items = gdb.listar()
+        match = next(g for g in items if g["id"] == gid)
+        assert match["es_proyeccion"] == 1
+
+    def test_es_proyeccion_default_cero(self):
+        gdb = GastosDB()
+        gdb.agregar("2024-01-15", "Gasto normal", 1_000)
+        assert gdb.listar()[0]["es_proyeccion"] == 0
+
+    def test_total_excluye_proyeccion_por_defecto(self):
+        gdb = GastosDB()
+        from datetime import timedelta
+        fecha_futura = (date.today() + timedelta(days=15)).isoformat()
+        gdb.agregar("2024-01-15", "Real", 10_000)
+        gdb.agregar(fecha_futura, "Proyectado", 5_000, es_proyeccion=True)
+        assert gdb.total() == 10_000.0
+
+    def test_total_incluye_proyeccion_cuando_se_pide(self):
+        gdb = GastosDB()
+        from datetime import timedelta
+        fecha_futura = (date.today() + timedelta(days=15)).isoformat()
+        gdb.agregar("2024-01-15", "Real", 10_000)
+        gdb.agregar(fecha_futura, "Proyectado", 5_000, es_proyeccion=True)
+        assert gdb.total(incluir_proyeccion=True) == 5_000.0
+
+    def test_listar_proyectados(self):
+        gdb = GastosDB()
+        from datetime import timedelta
+        fecha_futura = (date.today() + timedelta(days=20)).isoformat()
+        gdb.agregar("2024-01-15", "Real", 1_000)
+        gdb.agregar(fecha_futura, "Proyectado A", 2_000, es_proyeccion=True)
+        gdb.agregar(fecha_futura, "Proyectado B", 3_000, es_proyeccion=True)
+        proyectados = gdb.listar_proyectados()
+        assert len(proyectados) == 2
+        assert all(p["es_proyeccion"] == 1 for p in proyectados)
+
+    def test_listar_proyectados_vacio(self):
+        gdb = GastosDB()
+        gdb.agregar("2024-01-15", "Real", 1_000)
+        assert gdb.listar_proyectados() == []
+
+    def test_listar_proyectados_con_fecha_inicio(self):
+        gdb = GastosDB()
+        from datetime import timedelta
+        fut_cerca = (date.today() + timedelta(days=5)).isoformat()
+        fut_lejos = (date.today() + timedelta(days=30)).isoformat()
+        gdb.agregar(fut_cerca, "Cercano", 500, es_proyeccion=True)
+        gdb.agregar(fut_lejos, "Lejano", 1_000, es_proyeccion=True)
+        resultado = gdb.listar_proyectados(fecha_inicio=fut_lejos)
+        assert len(resultado) == 1
+        assert resultado[0]["detalle"] == "Lejano"
+
+    def test_listar_proyectados_con_fecha_fin(self):
+        gdb = GastosDB()
+        from datetime import timedelta
+        fut_cerca = (date.today() + timedelta(days=5)).isoformat()
+        fut_lejos = (date.today() + timedelta(days=30)).isoformat()
+        gdb.agregar(fut_cerca, "Cercano", 500, es_proyeccion=True)
+        gdb.agregar(fut_lejos, "Lejano", 1_000, es_proyeccion=True)
+        resultado = gdb.listar_proyectados(fecha_fin=fut_cerca)
+        assert len(resultado) == 1
+        assert resultado[0]["detalle"] == "Cercano"
+
 
 # ===========================================================================
 # InversionesDB
@@ -794,6 +864,46 @@ class TestRecurrentesDB:
         rid = db.agregar("  con espacios  ", "Fijo", "mensual", 1_000, "2024-01-01", 1)
         assert db.listar()[0]["detalle"] == "con espacios"
 
+    def test_total_pagado_con_fecha_inicio(self):
+        db = RecurrentesDB()
+        rid = db.agregar("Sub", "Fijo", "mensual", 5_000, "2024-01-01", 3)
+        cuotas = db.listar_cuotas(rid)
+        db.actualizar_cuota(cuotas[0]["id"], "2024-01-01", 5_000, "pagado")
+        db.actualizar_cuota(cuotas[1]["id"], "2024-02-01", 5_000, "pagado")
+        # Solo la cuota de febrero debería estar en el rango
+        total = db.total_pagado(fecha_inicio="2024-02-01")
+        assert total == 5_000.0
+
+    def test_total_pagado_con_fecha_fin(self):
+        db = RecurrentesDB()
+        rid = db.agregar("Sub", "Fijo", "mensual", 5_000, "2024-01-01", 3)
+        cuotas = db.listar_cuotas(rid)
+        db.actualizar_cuota(cuotas[0]["id"], "2024-01-01", 5_000, "pagado")
+        db.actualizar_cuota(cuotas[1]["id"], "2024-02-01", 5_000, "pagado")
+        # Solo la cuota de enero debería estar en el rango
+        total = db.total_pagado(fecha_fin="2024-01-31")
+        assert total == 5_000.0
+
+    def test_agregar_con_tasa_interes_genera_cuotas_amortizadas(self):
+        db = RecurrentesDB()
+        rid = db.agregar(
+            "Credito con interes", "Fijo", "mensual",
+            monto_base=100_000.0,
+            fecha_inicio="2024-01-01",
+            cuotas_totales=3,
+            modalidad="credito",
+            monto_total=300_000.0,
+            tasa_interes=1.5,
+        )
+        assert isinstance(rid, int)
+        cuotas = db.listar_cuotas(rid)
+        assert len(cuotas) == 3
+        for c in cuotas:
+            assert c["monto"] > 0
+        # La tasa_interes debe haberse almacenado
+        rec = db.listar()[0]
+        assert rec["tasa_interes"] == 1.5
+
 
 class TestRecurrentesSubscripcion:
     """Tests para modalidad 'subscripcion' en RecurrentesDB."""
@@ -969,6 +1079,29 @@ class TestRecurrentesSubscripcion:
         cuotas = db.listar_cuotas(rid)
         for c in cuotas:
             assert c["fecha"] <= fin
+
+    def test_sincronizar_con_fecha_fin_y_genera_cuotas_faltantes(self):
+        """Cubre la rama fecha_fin en sincronizar_subscripciones (RecurrentesDB)."""
+        from datetime import timedelta
+        db = RecurrentesDB()
+        hoy = date.today()
+        inicio = hoy - timedelta(days=65)  # ~2 meses atras
+        fin = (hoy + timedelta(days=10)).isoformat()
+        rid = db.agregar("Sub", "Fijo", "mensual", 1_000, inicio, 1,
+                         modalidad="subscripcion", fecha_fin=fin)
+        cobros_originales = len(db.listar_cuotas(rid))
+        # Reducir cuotas_totales para que sincronizar deba regenerar
+        with db_module._get_conn() as conn:
+            conn.execute(
+                "UPDATE gastos_recurrentes SET cuotas_totales = 1 WHERE id = ?", (rid,)
+            )
+            conn.execute(
+                "DELETE FROM gastos_recurrentes_cuotas "
+                "WHERE recurrente_id = ? AND numero_cuota > 1", (rid,)
+            )
+        db.sincronizar_subscripciones()
+        cobros_tras_sync = len(db.listar_cuotas(rid))
+        assert cobros_tras_sync >= cobros_originales
 
 
 # ===========================================================================
@@ -1236,3 +1369,72 @@ class TestIngresosDB:
         idb = self._poblar()
         assert idb.total() == 10_000.0
 
+    # --- proyecciones -------------------------------------------------------
+
+    def test_agregar_proyeccion_guarda_flag(self):
+        idb = IngresosDB()
+        from datetime import timedelta
+        fecha_futura = (date.today() + timedelta(days=30)).isoformat()
+        iid = idb.agregar(fecha_futura, "Proyección arriendo", 80_000, es_proyeccion=True)
+        items = idb.listar()
+        match = next(i for i in items if i["id"] == iid)
+        assert match["es_proyeccion"] == 1
+
+    def test_es_proyeccion_default_cero(self):
+        idb = IngresosDB()
+        idb.agregar("2024-01-15", "Ingreso normal", 10_000)
+        assert idb.listar()[0]["es_proyeccion"] == 0
+
+    def test_total_excluye_proyeccion_por_defecto(self):
+        idb = IngresosDB()
+        from datetime import timedelta
+        fecha_futura = (date.today() + timedelta(days=15)).isoformat()
+        idb.agregar("2024-01-15", "Real", 10_000)
+        idb.agregar(fecha_futura, "Proyectado", 5_000, es_proyeccion=True)
+        assert idb.total() == 10_000.0
+
+    def test_total_incluye_proyeccion_cuando_se_pide(self):
+        idb = IngresosDB()
+        from datetime import timedelta
+        fecha_futura = (date.today() + timedelta(days=15)).isoformat()
+        idb.agregar("2024-01-15", "Real", 10_000)
+        idb.agregar(fecha_futura, "Proyectado", 5_000, es_proyeccion=True)
+        assert idb.total(incluir_proyeccion=True) == 5_000.0
+
+    def test_listar_proyectados(self):
+        idb = IngresosDB()
+        from datetime import timedelta
+        fecha_futura = (date.today() + timedelta(days=10)).isoformat()
+        idb.agregar("2024-01-15", "Real", 1_000)
+        idb.agregar(fecha_futura, "Proyectado A", 2_000, es_proyeccion=True)
+        idb.agregar(fecha_futura, "Proyectado B", 3_000, es_proyeccion=True)
+        proyectados = idb.listar_proyectados()
+        assert len(proyectados) == 2
+        assert all(p["es_proyeccion"] == 1 for p in proyectados)
+
+    def test_listar_proyectados_vacio(self):
+        idb = IngresosDB()
+        idb.agregar("2024-01-15", "Real", 1_000)
+        assert idb.listar_proyectados() == []
+
+    def test_listar_proyectados_con_fecha_inicio(self):
+        idb = IngresosDB()
+        from datetime import timedelta
+        fut_cerca = (date.today() + timedelta(days=5)).isoformat()
+        fut_lejos = (date.today() + timedelta(days=30)).isoformat()
+        idb.agregar(fut_cerca, "Cercano", 1_000, es_proyeccion=True)
+        idb.agregar(fut_lejos, "Lejano", 2_000, es_proyeccion=True)
+        resultado = idb.listar_proyectados(fecha_inicio=fut_lejos)
+        assert len(resultado) == 1
+        assert resultado[0]["detalle"] == "Lejano"
+
+    def test_listar_proyectados_con_fecha_fin(self):
+        idb = IngresosDB()
+        from datetime import timedelta
+        fut_cerca = (date.today() + timedelta(days=5)).isoformat()
+        fut_lejos = (date.today() + timedelta(days=30)).isoformat()
+        idb.agregar(fut_cerca, "Cercano", 1_000, es_proyeccion=True)
+        idb.agregar(fut_lejos, "Lejano", 2_000, es_proyeccion=True)
+        resultado = idb.listar_proyectados(fecha_fin=fut_cerca)
+        assert len(resultado) == 1
+        assert resultado[0]["detalle"] == "Cercano"

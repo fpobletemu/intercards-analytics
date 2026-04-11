@@ -11,7 +11,7 @@ from __future__ import annotations
 import streamlit as st
 import pandas as pd
 
-from modules.database import InsumosDB
+from modules.database import InsumosDB, config_get, config_set
 from modules.utils import (
     alert_callout,
     boton_descarga_csv,
@@ -25,6 +25,33 @@ from modules.utils import (
 )
 
 _STOCK_ALERTA = 10  # umbral para advertencia de stock bajo
+
+
+# ---------------------------------------------------------------------------
+# Lógica pura: costo de kit de empaque por pedido
+# ---------------------------------------------------------------------------
+
+def calcular_costo_empaque_por_pedido(
+    insumos_con_kit: list[dict],
+) -> float:
+    """
+    Calcula el costo total de insumos de embalaje por pedido.
+
+    Parameters
+    ----------
+    insumos_con_kit : lista de dicts con claves ``costo_unitario`` y
+        ``unidades_por_pedido``. Ambos valores deben ser numéricos >= 0.
+
+    Returns
+    -------
+    float — suma de ``costo_unitario × unidades_por_pedido`` para cada item.
+    """
+    total = 0.0
+    for item in insumos_con_kit:
+        cu  = float(item.get("costo_unitario",   0) or 0)
+        upd = float(item.get("unidades_por_pedido", 0) or 0)
+        total += cu * upd
+    return round(total, 2)
 
 
 def render_insumos() -> None:
@@ -322,3 +349,64 @@ def render_insumos() -> None:
                 )
 
         boton_descarga_csv(pd.DataFrame(insumos), "insumos.csv", "⬇️ Descargar insumos")
+
+    # ── Kit de empaque por pedido ─────────────────────────────────────────
+    ic_divider()
+    section_header("Kit de empaque por pedido", icono="📦")
+    st.caption(
+        "Define cuántas unidades de cada insumo se usan por pedido. "
+        "El costo resultante se descuenta del Margen de Contribución en el Resumen."
+    )
+
+    if not insumos:
+        empty_state(
+            "📦",
+            "Sin insumos registrados",
+            "Agrega insumos arriba para configurar el kit de empaque.",
+        )
+    else:
+        _kit_items: list[dict] = []
+        _cols_kit  = st.columns(min(len(insumos), 4))
+        for _idx, _ins in enumerate(insumos):
+            _iid    = _ins["id"]
+            _cu     = _ins["costo_unitario"]
+            _stored = int(float(config_get(f"kit_emp_{_iid}", default="0") or 0))
+            with _cols_kit[_idx % len(_cols_kit)]:
+                _upd = st.number_input(
+                    _ins["nombre"],
+                    min_value=0,
+                    max_value=100,
+                    value=_stored,
+                    step=1,
+                    key=f"kit_emp_input_{_iid}",
+                    help=f"{fmt_clp(_cu)}/u.",
+                )
+            if int(_upd) != _stored:
+                config_set(f"kit_emp_{_iid}", str(int(_upd)))
+            _kit_items.append({"costo_unitario": _cu, "unidades_por_pedido": int(_upd)})
+
+        _costo_kit = calcular_costo_empaque_por_pedido(_kit_items)
+        # Persist the total so resumen.py can read it without re-calculating
+        config_set("costo_empaque_por_pedido", str(_costo_kit))
+
+        st.markdown("")
+        _kk1, _kk2, _kk3 = st.columns([1, 1, 2])
+        with _kk1:
+            kpi_card(
+                "📦", "Costo empaque / pedido", fmt_clp(_costo_kit),
+                color_acento=COLORES["secundario"],
+            )
+        with _kk2:
+            _items_activos = sum(1 for i in _kit_items if i["unidades_por_pedido"] > 0)
+            kpi_card(
+                "🔢", "Insumos en kit", str(_items_activos),
+                color_acento=COLORES["ok"] if _items_activos > 0 else COLORES["advertencia"],
+            )
+        if _costo_kit == 0:
+            with _kk3:
+                st.info(
+                    "Asigna al menos 1 unidad a cada insumo que uses por pedido "
+                    "para activar el cálculo de Margen de Contribución.",
+                    icon="ℹ️",
+                )
+

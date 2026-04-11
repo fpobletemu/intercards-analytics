@@ -16,7 +16,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from modules.resumen import _delta_pct, _delta_label, _calcular_salud, _estado_salud
+from modules.resumen import _delta_pct, _delta_label, _calcular_salud, _estado_salud, _kpis_rango
 from modules.utils import COLORES
 
 
@@ -215,3 +215,51 @@ class TestEstadoSalud:
     def test_critico_cero(self):
         emoji, texto, color = _estado_salud(0, 5)
         assert texto == "Crítico"
+
+
+# ===========================================================================
+# TestKpisRango
+# ===========================================================================
+
+class TestKpisRango:
+    """Verifica _kpis_rango: filtra el rango y el período anterior de igual duración."""
+
+    @pytest.fixture
+    def df_ventas_historico(self):
+        return pd.DataFrame({
+            "pedido_id":       [1, 2, 3, 4],
+            "fecha":           pd.to_datetime(["2024-01-15", "2024-01-20",
+                                               "2024-02-10", "2024-02-20"]),
+            "producto":        ["A", "B", "A", "C"],
+            "cantidad":        [1, 2, 1, 3],
+            "precio_producto": [10_000.0, 5_000.0, 10_000.0, 8_000.0],
+            "ingreso_linea":   [10_000.0, 10_000.0, 10_000.0, 24_000.0],
+            "descuento":       [0.0, 0.0, 0.0, 0.0],
+            "costo_envio":     [0.0, 0.0, 0.0, 0.0],
+            "canal":           ["Web", "Web", "Web", "Mobile"],
+            "metodo_pago":     ["MP", "MP", "MP", "MP"],
+            "estado":          ["Pagado"] * 4,
+            "sucursal":        ["Online"] * 4,
+            "total":           [10_000.0, 10_000.0, 10_000.0, 24_000.0],
+        })
+
+    def test_retorna_dos_dicts(self, df_ventas_historico):
+        ini = pd.Timestamp("2024-02-01")
+        fin = pd.Timestamp("2024-02-28")
+        kpis_act, kpis_ant = _kpis_rango(df_ventas_historico, ini, fin)
+        assert isinstance(kpis_act, dict)
+        assert isinstance(kpis_ant, dict)
+
+    def test_kpis_actuales_solo_incluyen_rango(self, df_ventas_historico):
+        ini = pd.Timestamp("2024-02-01")
+        fin = pd.Timestamp("2024-02-28")
+        kpis_act, _ = _kpis_rango(df_ventas_historico, ini, fin)
+        # Febrero tiene 2 pedidos (ids 3 y 4)
+        assert kpis_act["total_pedidos"] == 2
+
+    def test_periodo_anterior_es_el_mes_previo(self, df_ventas_historico):
+        ini = pd.Timestamp("2024-02-01")
+        fin = pd.Timestamp("2024-02-29")  # 2024 bisiesto
+        _, kpis_ant = _kpis_rango(df_ventas_historico, ini, fin)
+        # Enero tiene 2 pedidos (ids 1 y 2)
+        assert kpis_ant["total_pedidos"] == 2

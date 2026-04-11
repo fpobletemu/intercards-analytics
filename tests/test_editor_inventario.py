@@ -30,7 +30,7 @@ from modules.editor_inventario import (
 
 class TestColumnasExportar:
     COLUMNAS_CLAVE_INTERNAS = [
-        "url_id", "nombre", "categorias", "idioma",
+        "url_id", "nombre", "categorias", "prop1_valor",
         "precio", "precio_promo", "costo",
         "stock_mirador", "stock_centro",
         "sku",
@@ -50,8 +50,8 @@ class TestColumnasExportar:
     def test_nombre_mapea_a_nombre(self):
         assert COLUMNAS_EXPORTAR["nombre"] == "Nombre"
 
-    def test_idioma_mapea_a_valor_propiedad_1(self):
-        assert COLUMNAS_EXPORTAR["idioma"] == "Valor de propiedad 1"
+    def test_prop1_valor_mapea_a_valor_propiedad_1(self):
+        assert COLUMNAS_EXPORTAR["prop1_valor"] == "Valor de propiedad 1"
 
 
 # ---------------------------------------------------------------------------
@@ -60,7 +60,7 @@ class TestColumnasExportar:
 
 class TestColumnasEditor:
     COLUMNAS_ESPERADAS = [
-        "nombre", "idioma", "precio", "precio_promo", "costo",
+        "nombre", "prop1_valor", "precio", "precio_promo", "costo",
         "stock_mirador", "stock_centro", "stock_total", "sku", "categorias",
     ]
     COLUMNAS_DIMENSIONES = ["peso_kg", "alto_cm", "ancho_cm", "profundidad_cm"]
@@ -74,9 +74,6 @@ class TestColumnasEditor:
         for col in self.COLUMNAS_DIMENSIONES:
             assert col in COLUMNAS_EDITOR, f"Falta columna de dimensión: {col}"
 
-    def test_es_lista(self):
-        assert isinstance(COLUMNAS_EDITOR, list)
-
     def test_sku_al_final(self):
         """SKU aparece como última columna visible."""
         assert COLUMNAS_EDITOR[-1] == "sku"
@@ -88,7 +85,7 @@ class TestColumnasEditor:
 
 class TestGruposCampos:
     def test_tiene_tres_grupos(self):
-        assert len(_GRUPOS_CAMPOS) == 3
+        assert len(_GRUPOS_CAMPOS) == 5
 
     def test_grupo_precios_existe(self):
         assert "💰 Precios" in _GRUPOS_CAMPOS
@@ -377,3 +374,251 @@ class TestMatchsCategoriaNiveles:
 
     def test_niv2_no_coincide_ruta_correcta_niv1(self):
         assert _matches_categoria_niveles("TCG > Magic > Inglés", ["TCG", "Pokemon"]) is False
+
+
+# ===========================================================================
+# InventarioEditsDB — persistencia de ediciones en SQLite
+# ===========================================================================
+
+import numpy as np
+import modules.database as db_module
+from modules.database import InventarioEditsDB, SnapshotDB
+
+
+@pytest.fixture
+def db_temporal(tmp_path, monkeypatch):
+    """BD temporal aislada para tests de InventarioEditsDB y SnapshotDB."""
+    tmp_db = tmp_path / "test_intercards.db"
+    monkeypatch.setattr(db_module, "_DB_PATH", tmp_db)
+    monkeypatch.setattr(db_module, "_DB_DIR", tmp_path)
+    db_module._init_db()
+
+
+@pytest.fixture
+def df_edits():
+    return pd.DataFrame({
+        "nombre": ["Pikachu", "Charizard", "Mewtwo"],
+        "precio": [5000.0, 15000.0, 25000.0],
+        "precio_promo": [0.0, 12000.0, 0.0],
+        "costo": [2000.0, 8000.0, 12000.0],
+        "stock_mirador": [5, 3, 0],
+        "stock_centro": [2, 1, 4],
+        "stock_total": [7, 4, 4],
+        "sku": ["PKC-001", "CHA-002", "MEW-003"],
+    })
+
+
+@pytest.mark.usefixtures("db_temporal")
+class TestInventarioEditsDB:
+
+    def test_hay_cambios_false_inicialmente(self):
+        db = InventarioEditsDB()
+        assert db.hay_cambios() is False
+
+    def test_cantidad_cambios_cero_inicialmente(self):
+        db = InventarioEditsDB()
+        assert db.cantidad_cambios() == 0
+
+    def test_guardar_detecta_cambios(self, df_edits):
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "precio"] = 6000.0
+        n = db.guardar(df_edits, df_edit)
+        assert n == 1
+        assert db.hay_cambios() is True
+
+    def test_guardar_solo_celdas_diferentes(self, df_edits):
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "precio"] = 6000.0
+        df_edit.at[1, "costo"] = 9000.0
+        n = db.guardar(df_edits, df_edit)
+        assert n == 2
+        assert db.cantidad_cambios() == 2
+
+    def test_guardar_sin_cambios_guarda_cero(self, df_edits):
+        db = InventarioEditsDB()
+        n = db.guardar(df_edits, df_edits.copy())
+        assert n == 0
+        assert db.hay_cambios() is False
+
+    def test_aplicar_carga_cambios_guardados(self, df_edits):
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "precio"] = 6000.0
+        db.guardar(df_edits, df_edit)
+        df_result = db.aplicar(df_edits)
+        assert df_result.at[0, "precio"] == 6000.0
+        assert df_result.at[1, "precio"] == 15000.0
+
+    def test_aplicar_no_modifica_original(self, df_edits):
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "precio"] = 6000.0
+        db.guardar(df_edits, df_edit)
+        original_val = df_edits.at[0, "precio"]
+        db.aplicar(df_edits)
+        assert df_edits.at[0, "precio"] == original_val
+
+    def test_aplicar_valida_tamano_csv(self, df_edits):
+        """Si el CSV cambió de tamaño, las ediciones se ignoran."""
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "precio"] = 6000.0
+        db.guardar(df_edits, df_edit)
+        df_bigger = pd.concat([df_edits, df_edits.iloc[[0]]], ignore_index=True)
+        df_result = db.aplicar(df_bigger)
+        assert df_result.at[0, "precio"] == 5000.0
+
+    def test_aplicar_recalcula_stock_total(self, df_edits):
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "stock_mirador"] = 10
+        db.guardar(df_edits, df_edit)
+        df_result = db.aplicar(df_edits)
+        assert df_result.at[0, "stock_total"] == 12  # 10 + 2
+
+    def test_limpiar_elimina_todo(self, df_edits):
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "precio"] = 6000.0
+        db.guardar(df_edits, df_edit)
+        db.limpiar()
+        assert db.hay_cambios() is False
+        assert db.cantidad_cambios() == 0
+
+    def test_round_trip_edit_save_reload(self, df_edits):
+        """Edit → save → reload → verify change persists."""
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[1, "nombre"] = "Charizard V"
+        df_edit.at[2, "stock_centro"] = 10
+        db.guardar(df_edits, df_edit)
+        db2 = InventarioEditsDB()
+        df_result = db2.aplicar(df_edits)
+        assert df_result.at[1, "nombre"] == "Charizard V"
+        assert df_result.at[2, "stock_centro"] == 10
+        assert df_result.at[2, "stock_total"] == 10  # 0 + 10
+
+    def test_guardar_sobreescribe_anteriores(self, df_edits):
+        """Guardar nuevamente reemplaza ediciones anteriores."""
+        db = InventarioEditsDB()
+        df_edit1 = df_edits.copy()
+        df_edit1.at[0, "precio"] = 6000.0
+        db.guardar(df_edits, df_edit1)
+        df_edit2 = df_edits.copy()
+        df_edit2.at[1, "costo"] = 9000.0
+        db.guardar(df_edits, df_edit2)
+        assert db.cantidad_cambios() == 1
+        df_result = db.aplicar(df_edits)
+        assert df_result.at[0, "precio"] == 5000.0  # revertido
+        assert df_result.at[1, "costo"] == 9000.0   # nueva edición
+
+    def test_columnas_no_editables_se_ignoran(self, df_edits):
+        """Columns not in _COLS_EDITABLES are not saved."""
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "stock_total"] = 999
+        n = db.guardar(df_edits, df_edit)
+        assert n == 0
+
+    def test_aplicar_sin_ediciones_retorna_copia(self, df_edits):
+        db = InventarioEditsDB()
+        df_result = db.aplicar(df_edits)
+        pd.testing.assert_frame_equal(df_result, df_edits)
+
+    def test_guardar_con_nan_iguales(self):
+        """NaN == NaN should count as equal (no change detected)."""
+        db = InventarioEditsDB()
+        df = pd.DataFrame({"nombre": ["A"], "precio": [np.nan]})
+        n = db.guardar(df, df.copy())
+        assert n == 0
+
+    def test_aplicar_ignora_edit_con_fila_fuera_de_rango(self, df_edits):
+        """Ediciones con idx >= len(df) deben ignorarse silenciosamente."""
+        db = InventarioEditsDB()
+        db.guardar(df_edits, df_edits.copy())
+        with db_module._get_conn() as conn:
+            conn.execute(
+                "INSERT INTO inventario_edits (snapshot_id, fila, columna, valor) "
+                "VALUES (0, 999, 'precio', '99999')"
+            )
+        db.aplicar(df_edits)  # must not raise
+
+    def test_ediciones_aisladas_por_snapshot(self, df_edits):
+        """Ediciones de distintos snapshots no se mezclan."""
+        db = InventarioEditsDB()
+        df_edit1 = df_edits.copy()
+        df_edit1.at[0, "precio"] = 6000.0
+        db.guardar(df_edits, df_edit1, snapshot_id=1)
+        df_edit2 = df_edits.copy()
+        df_edit2.at[1, "precio"] = 99000.0
+        db.guardar(df_edits, df_edit2, snapshot_id=2)
+        result1 = db.aplicar(df_edits, snapshot_id=1)
+        result2 = db.aplicar(df_edits, snapshot_id=2)
+        assert result1.at[0, "precio"] == 6000.0
+        assert result1.at[1, "precio"] == 15000.0
+        assert result2.at[1, "precio"] == 99000.0
+        assert result2.at[0, "precio"] == 5000.0
+
+    def test_limpiar_solo_afecta_snapshot(self, df_edits):
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "precio"] = 6000.0
+        db.guardar(df_edits, df_edit, snapshot_id=1)
+        db.guardar(df_edits, df_edit, snapshot_id=2)
+        db.limpiar(snapshot_id=1)
+        assert db.hay_cambios(1) is False
+        assert db.hay_cambios(2) is True
+
+    def test_cantidad_cambios_por_snapshot(self, df_edits):
+        db = InventarioEditsDB()
+        df_edit = df_edits.copy()
+        df_edit.at[0, "precio"] = 6000.0
+        db.guardar(df_edits, df_edit, snapshot_id=5)
+        assert db.cantidad_cambios(5) == 1
+        assert db.cantidad_cambios(0) == 0
+
+
+@pytest.mark.usefixtures("db_temporal")
+class TestSnapshotDB:
+
+    def test_crear_y_listar(self):
+        db = SnapshotDB()
+        sid = db.crear("Test snap", "/data/ventas.csv", "/data/inv.csv")
+        assert isinstance(sid, int)
+        snaps = db.listar()
+        assert len(snaps) == 1
+        assert snaps[0]["nombre"] == "Test snap"
+        assert snaps[0]["ruta_ventas"] == "/data/ventas.csv"
+
+    def test_obtener_snapshot(self):
+        db = SnapshotDB()
+        sid = db.crear("Mi snap", "/v.csv", "/i.csv")
+        snap = db.obtener(sid)
+        assert snap is not None
+        assert snap["id"] == sid
+        assert snap["nombre"] == "Mi snap"
+
+    def test_obtener_inexistente(self):
+        db = SnapshotDB()
+        assert db.obtener(9999) is None
+
+    def test_eliminar_snapshot(self, df_edits):
+        snap_db = SnapshotDB()
+        edit_db = InventarioEditsDB()
+        sid = snap_db.crear("Para borrar", "/v.csv", "/i.csv")
+        df_edit = df_edits.copy()
+        df_edit.at[0, "precio"] = 6000.0
+        edit_db.guardar(df_edits, df_edit, snapshot_id=sid)
+        snap_db.eliminar(sid)
+        assert snap_db.obtener(sid) is None
+        assert edit_db.cantidad_cambios(sid) == 0
+
+    def test_listar_orden_descendente(self):
+        db = SnapshotDB()
+        id1 = db.crear("Primero", "/v1.csv", "/i1.csv")
+        id2 = db.crear("Segundo", "/v2.csv", "/i2.csv")
+        snaps = db.listar()
+        assert snaps[0]["id"] == id2
+        assert snaps[1]["id"] == id1

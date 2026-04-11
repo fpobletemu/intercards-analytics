@@ -21,6 +21,7 @@ import pandas as pd
 import pytest
 
 from modules.kpis_inventario import (
+    alertas_baja_rotacion,
     calcular_kpis_globales_inv,
     productos_bajo_stock,
     productos_sin_costo,
@@ -135,15 +136,12 @@ class TestProductosSinStock:
 
     def test_columnas(self, df_inventario):
         df = productos_sin_stock(df_inventario)
-        for col in ["nombre", "categorias", "idioma", "precio", "sku"]:
+        for col in ["nombre", "categorias", "prop1_valor", "precio", "sku"]:
             assert col in df.columns
 
     def test_cantidad_correcta(self, df_inventario):
         df = productos_sin_stock(df_inventario)
         assert len(df) == 1  # Solo Pokemon B
-
-    def test_retorna_dataframe(self, df_inventario):
-        assert isinstance(productos_sin_stock(df_inventario), pd.DataFrame)
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +185,7 @@ class TestValorEnBodega:
 
     def test_columnas(self, df_inventario):
         df = valor_en_bodega(df_inventario)
-        for col in ["nombre", "idioma", "stock_total", "precio", "precio_efectivo", "costo",
+        for col in ["nombre", "prop1_valor", "stock_total", "precio", "precio_efectivo", "costo",
                     "valor_precio", "valor_costo", "margen_unitario", "margen_total"]:
             assert col in df.columns
 
@@ -247,10 +245,6 @@ class TestRotacionInventario:
         df = rotacion_inventario(df_inventario, df_ventas)
         assert (df["unidades_vendidas"] >= 0).all()
 
-    def test_retorna_dataframe(self, df_inventario, df_ventas):
-        df = rotacion_inventario(df_inventario, df_ventas)
-        assert isinstance(df, pd.DataFrame)
-
     def test_con_datos_sin_ventas(self, df_inventario):
         """Sin ventas, rotación = 0 y dias_para_agotarse = NaN."""
         df_ventas_vacio = pd.DataFrame(columns=["fecha", "producto", "cantidad"])
@@ -262,6 +256,16 @@ class TestRotacionInventario:
         except (ValueError, KeyError):
             pytest.skip("Requiere al menos una fila de ventas para calcular fecha_corte")
 
+    def test_con_fecha_inicio_y_fin_explicitos(self, df_inventario, df_ventas):
+        """Usar fecha_inicio/fecha_fin explícitos en vez de dias."""
+        ini = pd.Timestamp("2024-01-01")
+        fin = pd.Timestamp("2024-12-31")
+        df = rotacion_inventario(df_inventario, df_ventas,
+                                 fecha_inicio=ini, fecha_fin=fin)
+        assert isinstance(df, pd.DataFrame)
+        for col in ["nombre", "stock_total", "unidades_vendidas", "rotacion"]:
+            assert col in df.columns
+
 
 # ---------------------------------------------------------------------------
 # variantes_por_producto
@@ -270,7 +274,7 @@ class TestRotacionInventario:
 class TestVariantesPorProducto:
     def test_columnas(self, df_inventario):
         df = variantes_por_producto(df_inventario)
-        for col in ["nombre", "num_variantes", "idiomas", "stock_total", "precio_base"]:
+        for col in ["nombre", "num_variantes", "prop1_vals", "stock_total", "precio_base"]:
             assert col in df.columns
 
     def test_tres_productos(self, df_inventario):
@@ -312,7 +316,7 @@ def _df_con_variantes_sin_costo():
     return pd.DataFrame({
         "url_id":       ["pa", "pa", "pb", "pc"],
         "nombre":       ["Prod A", "Prod A", "Prod B", "Prod C"],
-        "idioma":       ["EN", "ESP", "EN", "ESP"],
+        "prop1_valor":       ["EN", "ESP", "EN", "ESP"],
         "precio":       [10000.0, 8000.0, 15000.0, 20000.0],
         "precio_promo": [9000.0, 0.0, None, 18000.0],
         "costo":        [None, 0.0, 5000.0, None],
@@ -366,20 +370,20 @@ class TestVariantesSinCosto:
     def test_columnas_presentes(self):
         df = _df_con_variantes_sin_costo()
         result = variantes_sin_costo(df)
-        for col in ["url_id", "nombre", "idioma", "precio", "precio_promo", "costo", "categorias"]:
+        for col in ["url_id", "nombre", "prop1_valor", "precio", "precio_promo", "costo", "categorias"]:
             assert col in result.columns
 
     def test_incluye_precio_promo(self):
         df = _df_con_variantes_sin_costo()
         result = variantes_sin_costo(df)
-        row_en = result[result["idioma"] == "EN"].iloc[0]
+        row_en = result[result["prop1_valor"] == "EN"].iloc[0]
         assert row_en["precio_promo"] == 9000.0
 
     def test_ordenado_por_nombre_e_idioma(self):
         df = _df_con_variantes_sin_costo()
         result = variantes_sin_costo(df)
         assert list(result["nombre"]) == ["Prod A", "Prod A", "Prod C"]
-        assert list(result["idioma"]) == ["EN", "ESP", "ESP"]
+        assert list(result["prop1_valor"]) == ["EN", "ESP", "ESP"]
 
     def test_vacio_si_todos_tienen_costo(self):
         df = _df_con_variantes_sin_costo()
@@ -396,5 +400,91 @@ class TestVariantesSinCosto:
         df = _df_con_variantes_sin_costo()
         result = variantes_sin_costo(df)
         # The ESP variant of Prod A has costo=0.0
-        prod_a_esp = result[(result["nombre"] == "Prod A") & (result["idioma"] == "ESP")]
+        prod_a_esp = result[(result["nombre"] == "Prod A") & (result["prop1_valor"] == "ESP")]
         assert len(prod_a_esp) == 1
+
+
+# ---------------------------------------------------------------------------
+# alertas_baja_rotacion
+# ---------------------------------------------------------------------------
+
+def _df_rot(*rows) -> pd.DataFrame:
+    """Construye un DataFrame de rotación sintético para los tests."""
+    return pd.DataFrame(
+        rows,
+        columns=["nombre", "stock_total", "unidades_vendidas", "rotacion", "dias_para_agotarse"],
+    )
+
+
+class TestAlertasBajaRotacion:
+    """Verifica que alertas_baja_rotacion() identifica correctamente los productos lentos."""
+
+    def test_incluye_producto_sin_ventas(self):
+        df = _df_rot(("Sin ventas", 5, 0, 0.0, float("nan")))
+        result = alertas_baja_rotacion(df)
+        assert len(result) == 1
+        assert result.iloc[0]["nombre"] == "Sin ventas"
+
+    def test_incluye_producto_sobre_umbral(self):
+        df = _df_rot(("Lento", 10, 1, 0.1, 120.0))
+        result = alertas_baja_rotacion(df, dias_umbral=90)
+        assert len(result) == 1
+
+    def test_excluye_rotacion_rapida(self):
+        df = _df_rot(("Rapido", 10, 10, 1.0, 30.0))
+        result = alertas_baja_rotacion(df, dias_umbral=90)
+        assert len(result) == 0
+
+    def test_producto_exactamente_en_umbral_no_alerta(self):
+        # dias_para_agotarse == umbral → NO es > umbral, no genera alerta
+        df = _df_rot(("Justo", 10, 3, 0.3, 90.0))
+        result = alertas_baja_rotacion(df, dias_umbral=90)
+        assert len(result) == 0
+
+    def test_umbral_personalizado(self):
+        df = _df_rot(("Medio", 10, 2, 0.2, 50.0))
+        result_30 = alertas_baja_rotacion(df, dias_umbral=30)   # 50 > 30 → alerta
+        result_60 = alertas_baja_rotacion(df, dias_umbral=60)   # 50 ≤ 60 → sin alerta
+        assert len(result_30) == 1
+        assert len(result_60) == 0
+
+    def test_retorna_columna_accion_sugerida(self):
+        df = _df_rot(("Sin ventas", 5, 0, 0.0, float("nan")))
+        result = alertas_baja_rotacion(df)
+        assert "accion_sugerida" in result.columns
+        assert result.iloc[0]["accion_sugerida"] == "Liquidar"
+
+    def test_dataframe_vacio_retorna_vacio(self):
+        df = pd.DataFrame(
+            columns=["nombre", "stock_total", "unidades_vendidas", "rotacion", "dias_para_agotarse"]
+        )
+        result = alertas_baja_rotacion(df)
+        assert len(result) == 0
+
+    def test_mezcla_buenos_y_malos(self):
+        df = _df_rot(
+            ("Bueno",  5, 5, 1.0, 30.0),
+            ("Malo",   3, 0, 0.0, float("nan")),
+            ("Lento",  3, 1, 0.3, 120.0),
+        )
+        result = alertas_baja_rotacion(df)
+        assert len(result) == 2
+        nombres = set(result["nombre"].tolist())
+        assert nombres == {"Malo", "Lento"}
+
+    def test_sin_ventas_produce_alerta_aunque_sin_dias(self):
+        """dias_para_agotarse NaN (sin ventas) siempre genera alerta."""
+        df = _df_rot(("A", 10, 0, 0.0, float("nan")))
+        result = alertas_baja_rotacion(df, dias_umbral=9999)
+        assert len(result) == 1
+
+    def test_integracion_con_rotacion_inventario(self, df_ventas, df_inventario):
+        """Verifica el pipeline completo rotacion_inventario → alertas_baja_rotacion."""
+        df_rot = rotacion_inventario(df_inventario, df_ventas)
+        # Pokemon B no tiene ventas → siempre debería aparecer como alerta
+        alertas = alertas_baja_rotacion(df_rot, dias_umbral=1)
+        # Al menos un producto debe aparecer (el que no se vendió)
+        assert len(alertas) >= 1
+        # Todos los productos en alertas tienen o unidades_vendidas == 0 o dias muy altos
+        for _, row in alertas.iterrows():
+            assert row["unidades_vendidas"] == 0 or row["dias_para_agotarse"] > 1 or pd.isna(row["dias_para_agotarse"])

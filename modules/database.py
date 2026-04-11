@@ -10,7 +10,7 @@ El archivo de base de datos se guarda en el directorio `data/` junto a los CSVs.
 from __future__ import annotations
 
 import sqlite3
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 # La BD queda en intercards_app/data/intercards.db
@@ -31,16 +31,28 @@ def _init_db() -> None:
         # ── Gastos (fijos y variables) ──────────────────────────────────
         conn.execute("""
             CREATE TABLE IF NOT EXISTS gastos (
-                id      INTEGER PRIMARY KEY AUTOINCREMENT,
-                fecha   TEXT    NOT NULL,
-                detalle TEXT    NOT NULL,
-                tipo    TEXT    NOT NULL DEFAULT 'Variable',
-                monto   REAL    NOT NULL CHECK(monto > 0)
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha        TEXT    NOT NULL,
+                detalle      TEXT    NOT NULL,
+                tipo         TEXT    NOT NULL DEFAULT 'Variable',
+                monto        REAL    NOT NULL CHECK(monto > 0),
+                ref_externa  TEXT,
+                es_proyeccion INTEGER NOT NULL DEFAULT 0
             )
         """)
         # Migración: agrega columna tipo si la tabla ya existía sin ella
         try:
             conn.execute("ALTER TABLE gastos ADD COLUMN tipo TEXT NOT NULL DEFAULT 'Variable'")
+        except Exception:
+            pass  # columna ya existe
+        # Migración: agrega columna ref_externa para identificar importaciones externas
+        try:
+            conn.execute("ALTER TABLE gastos ADD COLUMN ref_externa TEXT")
+        except Exception:
+            pass  # columna ya existe
+        # Migración: agrega columna es_proyeccion
+        try:
+            conn.execute("ALTER TABLE gastos ADD COLUMN es_proyeccion INTEGER NOT NULL DEFAULT 0")
         except Exception:
             pass  # columna ya existe
 
@@ -150,17 +162,30 @@ def _init_db() -> None:
             )
         except Exception:
             pass
+        # Migración: agrega columna tasa_interes (para amortización francesa)
+        try:
+            conn.execute(
+                "ALTER TABLE gastos_recurrentes ADD COLUMN tasa_interes REAL NOT NULL DEFAULT 0"
+            )
+        except Exception:
+            pass
 
         # ── Ingresos puntuales (aparte de ventas) ────────────────────────
         conn.execute("""
             CREATE TABLE IF NOT EXISTS ingresos (
-                id      INTEGER PRIMARY KEY AUTOINCREMENT,
-                fecha   TEXT    NOT NULL,
-                detalle TEXT    NOT NULL,
-                tipo    TEXT    NOT NULL DEFAULT 'Variable',
-                monto   REAL    NOT NULL CHECK(monto > 0)
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha         TEXT    NOT NULL,
+                detalle       TEXT    NOT NULL,
+                tipo          TEXT    NOT NULL DEFAULT 'Variable',
+                monto         REAL    NOT NULL CHECK(monto > 0),
+                es_proyeccion INTEGER NOT NULL DEFAULT 0
             )
         """)
+        # Migración: agrega columna es_proyeccion a ingresos
+        try:
+            conn.execute("ALTER TABLE ingresos ADD COLUMN es_proyeccion INTEGER NOT NULL DEFAULT 0")
+        except Exception:
+            pass  # columna ya existe
 
         # ── Ingresos recurrentes ─────────────────────────────────────────
         conn.execute("""
@@ -265,6 +290,75 @@ def _init_db() -> None:
             """)
             conn.execute("DROP TABLE inventario_meta_old")
 
+        # ── Remuneraciones (sueldos, bonos, honorarios del equipo) ───────
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS remuneraciones (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha        TEXT    NOT NULL,
+                nombre       TEXT    NOT NULL,
+                rol          TEXT    NOT NULL DEFAULT '',
+                tipo         TEXT    NOT NULL DEFAULT 'Sueldo',
+                monto        REAL    NOT NULL CHECK(monto > 0),
+                pct_comision REAL    NOT NULL DEFAULT 0
+            )
+        """)
+        # Migración: agrega pct_comision si la tabla ya existía sin ella
+        try:
+            conn.execute(
+                "ALTER TABLE remuneraciones ADD COLUMN pct_comision REAL NOT NULL DEFAULT 0"
+            )
+        except Exception:
+            pass  # columna ya existe
+
+        # ── Meta de ventas por mes ────────────────────────────────────────
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS meta_ventas (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                anio            INTEGER NOT NULL,
+                mes             INTEGER NOT NULL,
+                meta_ingresos   REAL    NOT NULL DEFAULT 0,
+                meta_pedidos    INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(anio, mes)
+            )
+        """)
+
+        # ── Presupuesto por categoría y mes ──────────────────────────────
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS presupuestos (
+                id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                anio                INTEGER NOT NULL,
+                mes                 INTEGER NOT NULL,
+                categoria           TEXT    NOT NULL,
+                monto_presupuestado REAL    NOT NULL DEFAULT 0,
+                UNIQUE(anio, mes, categoria)
+            )
+        """)
+
+        # ── Caja Chica ────────────────────────────────────────────────────
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS caja_sesiones (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha          TEXT    NOT NULL,
+                tipo           TEXT    NOT NULL,
+                fondo_esperado REAL    NOT NULL DEFAULT 0,
+                fondo_contado  REAL    DEFAULT NULL,
+                diferencia     REAL    DEFAULT NULL,
+                nota           TEXT    NOT NULL DEFAULT '',
+                estado         TEXT    NOT NULL DEFAULT 'abierta'
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS caja_movimientos (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                sesion_id  INTEGER NOT NULL REFERENCES caja_sesiones(id) ON DELETE CASCADE,
+                hora       TEXT    NOT NULL,
+                tipo       TEXT    NOT NULL,
+                monto      REAL    NOT NULL CHECK(monto > 0),
+                concepto   TEXT    NOT NULL,
+                categoria  TEXT    NOT NULL DEFAULT ''
+            )
+        """)
+
 
 # Inicializar al importar el módulo
 _init_db()
@@ -329,7 +423,7 @@ class InventarioEditsDB:
 
     # Columnas que el editor permite modificar
     _COLS_EDITABLES = [
-        "nombre", "idioma", "categorias",
+        "nombre", "prop1_valor", "prop2_valor", "prop3_valor", "categorias",
         "precio", "precio_promo", "costo",
         "stock_mirador", "stock_centro",
         "peso_kg", "alto_cm", "ancho_cm", "profundidad_cm",
@@ -456,7 +550,7 @@ class IngresosDB:
         fecha_fin: str | None = None,
     ) -> list[dict]:
         """Retorna ingresos ordenados por fecha descendente, opcionalmente filtrados por rango."""
-        sql = "SELECT id, fecha, detalle, tipo, monto FROM ingresos"
+        sql = "SELECT id, fecha, detalle, tipo, monto, es_proyeccion FROM ingresos"
         params: list = []
         conds: list[str] = []
         if fecha_inicio:
@@ -479,7 +573,7 @@ class IngresosDB:
         fecha_fin: str | None = None,
     ) -> list[dict]:
         """Retorna ingresos de un tipo, opcionalmente filtrados por rango de fechas."""
-        sql = "SELECT id, fecha, detalle, tipo, monto FROM ingresos WHERE tipo = ?"
+        sql = "SELECT id, fecha, detalle, tipo, monto, es_proyeccion FROM ingresos WHERE tipo = ?"
         params: list = [tipo]
         if fecha_inicio:
             sql += " AND fecha >= ?"
@@ -492,14 +586,49 @@ class IngresosDB:
             rows = conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
 
-    def agregar(self, fecha: date | str, detalle: str, monto: float,
-                tipo: str = "Variable") -> int:
-        """Inserta un nuevo ingreso. Retorna el id generado."""
-        fecha_str = fecha.isoformat() if isinstance(fecha, date) else str(fecha)
+    def listar_proyectados(
+        self,
+        fecha_inicio: str | None = None,
+        fecha_fin: str | None = None,
+    ) -> list[dict]:
+        """Retorna solo los ingresos marcados como proyección, opcionalmente filtrados por rango."""
+        sql = "SELECT id, fecha, detalle, tipo, monto, es_proyeccion FROM ingresos WHERE es_proyeccion = 1"
+        params: list = []
+        if fecha_inicio:
+            sql += " AND fecha >= ?"
+            params.append(str(fecha_inicio))
+        if fecha_fin:
+            sql += " AND fecha <= ?"
+            params.append(str(fecha_fin))
+        sql += " ORDER BY fecha ASC, id ASC"
+        with _get_conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def agregar(
+        self,
+        fecha: date | str,
+        detalle: str,
+        monto: float,
+        tipo: str = "Variable",
+        es_proyeccion: bool = False,
+    ) -> int:
+        """Inserta un nuevo ingreso. Retorna el id generado.
+
+        Si la fecha es futura y ``es_proyeccion`` es False lanza ValueError.
+        Pasa ``es_proyeccion=True`` para permitir fechas futuras como flujo proyectado.
+        """
+        if isinstance(fecha, str):
+            fecha_obj = date.fromisoformat(fecha)
+        else:
+            fecha_obj = fecha
+        if fecha_obj > date.today() and not es_proyeccion:
+            raise ValueError("fecha_futura")
+        fecha_str = fecha_obj.isoformat()
         with _get_conn() as conn:
             cur = conn.execute(
-                "INSERT INTO ingresos (fecha, detalle, tipo, monto) VALUES (?, ?, ?, ?)",
-                (fecha_str, detalle.strip(), tipo, float(monto)),
+                "INSERT INTO ingresos (fecha, detalle, tipo, monto, es_proyeccion) VALUES (?, ?, ?, ?, ?)",
+                (fecha_str, detalle.strip(), tipo, float(monto), int(es_proyeccion)),
             )
             return cur.lastrowid
 
@@ -518,27 +647,26 @@ class IngresosDB:
         with _get_conn() as conn:
             conn.execute("DELETE FROM ingresos WHERE id = ?", (ingreso_id,))
 
-    def total(self, fecha_inicio: str | None = None, fecha_fin: str | None = None) -> float:
-        """Suma total de ingresos, opcionalmente filtrados por rango de fechas."""
-        sql = "SELECT COALESCE(SUM(monto), 0) FROM ingresos"
-        params: list = []
-        conds: list[str] = []
+    def total(self, fecha_inicio: str | None = None, fecha_fin: str | None = None,
+              incluir_proyeccion: bool = False) -> float:
+        """Suma total de ingresos. Por defecto excluye proyecciones (es_proyeccion=0)."""
+        sql = "SELECT COALESCE(SUM(monto), 0) FROM ingresos WHERE es_proyeccion = ?"
+        params: list = [int(incluir_proyeccion)]
         if fecha_inicio:
-            conds.append("fecha >= ?")
+            sql += " AND fecha >= ?"
             params.append(str(fecha_inicio))
         if fecha_fin:
-            conds.append("fecha <= ?")
+            sql += " AND fecha <= ?"
             params.append(str(fecha_fin))
-        if conds:
-            sql += " WHERE " + " AND ".join(conds)
         with _get_conn() as conn:
             row = conn.execute(sql, params).fetchone()
         return float(row[0])
 
-    def total_por_tipo(self, tipo: str, fecha_inicio: str | None = None, fecha_fin: str | None = None) -> float:
-        """Suma de ingresos de un tipo específico, opcionalmente filtrados por rango de fechas."""
-        sql = "SELECT COALESCE(SUM(monto), 0) FROM ingresos WHERE tipo = ?"
-        params: list = [tipo]
+    def total_por_tipo(self, tipo: str, fecha_inicio: str | None = None, fecha_fin: str | None = None,
+                      incluir_proyeccion: bool = False) -> float:
+        """Suma de ingresos de un tipo específico, excluyendo proyecciones por defecto."""
+        sql = "SELECT COALESCE(SUM(monto), 0) FROM ingresos WHERE tipo = ? AND es_proyeccion = ?"
+        params: list = [tipo, int(incluir_proyeccion)]
         if fecha_inicio:
             sql += " AND fecha >= ?"
             params.append(str(fecha_inicio))
@@ -831,7 +959,7 @@ class GastosDB:
         fecha_fin: str | None = None,
     ) -> list[dict]:
         """Retorna gastos ordenados por fecha descendente, opcionalmente filtrados por rango."""
-        sql = "SELECT id, fecha, detalle, tipo, monto FROM gastos"
+        sql = "SELECT id, fecha, detalle, tipo, monto, ref_externa, es_proyeccion FROM gastos"
         params: list = []
         conds: list[str] = []
         if fecha_inicio:
@@ -854,7 +982,7 @@ class GastosDB:
         fecha_fin: str | None = None,
     ) -> list[dict]:
         """Retorna gastos de un tipo, opcionalmente filtrados por rango de fechas."""
-        sql = "SELECT id, fecha, detalle, tipo, monto FROM gastos WHERE tipo = ?"
+        sql = "SELECT id, fecha, detalle, tipo, monto, ref_externa, es_proyeccion FROM gastos WHERE tipo = ?"
         params: list = [tipo]
         if fecha_inicio:
             sql += " AND fecha >= ?"
@@ -867,16 +995,84 @@ class GastosDB:
             rows = conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
 
-    def agregar(self, fecha: date | str, detalle: str, monto: float,
-                tipo: str = "Variable") -> int:
-        """Inserta un nuevo gasto. Retorna el id generado."""
-        fecha_str = fecha.isoformat() if isinstance(fecha, date) else str(fecha)
+    def listar_proyectados(
+        self,
+        fecha_inicio: str | None = None,
+        fecha_fin: str | None = None,
+    ) -> list[dict]:
+        """Retorna solo los gastos marcados como proyección, opcionalmente filtrados por rango."""
+        sql = "SELECT id, fecha, detalle, tipo, monto, ref_externa, es_proyeccion FROM gastos WHERE es_proyeccion = 1"
+        params: list = []
+        if fecha_inicio:
+            sql += " AND fecha >= ?"
+            params.append(str(fecha_inicio))
+        if fecha_fin:
+            sql += " AND fecha <= ?"
+            params.append(str(fecha_fin))
+        sql += " ORDER BY fecha ASC, id ASC"
+        with _get_conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def agregar(
+        self,
+        fecha: date | str,
+        detalle: str,
+        monto: float,
+        tipo: str = "Variable",
+        ref_externa: str | None = None,
+        es_proyeccion: bool = False,
+    ) -> int:
+        """Inserta un nuevo gasto. Retorna el id generado.
+
+        Si la fecha es futura y ``es_proyeccion`` es False lanza ValueError.
+        Pasa ``es_proyeccion=True`` para permitir fechas futuras como flujo proyectado.
+        """
+        if isinstance(fecha, str):
+            fecha_obj = date.fromisoformat(fecha)
+        else:
+            fecha_obj = fecha
+        if fecha_obj > date.today() and not es_proyeccion:
+            raise ValueError("fecha_futura")
+        fecha_str = fecha_obj.isoformat()
         with _get_conn() as conn:
             cur = conn.execute(
-                "INSERT INTO gastos (fecha, detalle, tipo, monto) VALUES (?, ?, ?, ?)",
-                (fecha_str, detalle.strip(), tipo, float(monto)),
+                "INSERT INTO gastos (fecha, detalle, tipo, monto, ref_externa, es_proyeccion) VALUES (?, ?, ?, ?, ?, ?)",
+                (fecha_str, detalle.strip(), tipo, float(monto), ref_externa, int(es_proyeccion)),
             )
             return cur.lastrowid
+
+    def refs_externas_existentes(self) -> set[str]:
+        """Retorna el conjunto de ref_externa ya almacenados (excluye NULL)."""
+        with _get_conn() as conn:
+            rows = conn.execute(
+                "SELECT ref_externa FROM gastos WHERE ref_externa IS NOT NULL"
+            ).fetchall()
+        return {r[0] for r in rows}
+
+    def agregar_muchos(self, registros: list[dict]) -> int:
+        """Inserta múltiples gastos en lote. Cada dict debe tener:
+        fecha, detalle, monto, tipo, ref_externa. Retorna cantidad insertada."""
+        if not registros:
+            return 0
+        data = []
+        for r in registros:
+            f = r["fecha"]
+            fecha_str = f.isoformat() if isinstance(f, date) else str(f)
+            data.append((
+                fecha_str,
+                str(r["detalle"]).strip(),
+                str(r.get("tipo", "Variable")),
+                float(r["monto"]),
+                r.get("ref_externa"),
+            ))
+        with _get_conn() as conn:
+            conn.executemany(
+                "INSERT INTO gastos (fecha, detalle, tipo, monto, ref_externa) "
+                "VALUES (?, ?, ?, ?, ?)",
+                data,
+            )
+        return len(data)
 
     def actualizar(self, gasto_id: int, fecha: date | str, detalle: str,
                    monto: float, tipo: str = "Variable") -> None:
@@ -893,27 +1089,26 @@ class GastosDB:
         with _get_conn() as conn:
             conn.execute("DELETE FROM gastos WHERE id = ?", (gasto_id,))
 
-    def total(self, fecha_inicio: str | None = None, fecha_fin: str | None = None) -> float:
-        """Suma total de gastos, opcionalmente filtrados por rango de fechas."""
-        sql = "SELECT COALESCE(SUM(monto), 0) FROM gastos"
-        params: list = []
-        conds: list[str] = []
+    def total(self, fecha_inicio: str | None = None, fecha_fin: str | None = None,
+              incluir_proyeccion: bool = False) -> float:
+        """Suma total de gastos. Por defecto excluye proyecciones (es_proyeccion=0)."""
+        sql = "SELECT COALESCE(SUM(monto), 0) FROM gastos WHERE es_proyeccion = ?"
+        params: list = [int(incluir_proyeccion)]
         if fecha_inicio:
-            conds.append("fecha >= ?")
+            sql += " AND fecha >= ?"
             params.append(str(fecha_inicio))
         if fecha_fin:
-            conds.append("fecha <= ?")
+            sql += " AND fecha <= ?"
             params.append(str(fecha_fin))
-        if conds:
-            sql += " WHERE " + " AND ".join(conds)
         with _get_conn() as conn:
             row = conn.execute(sql, params).fetchone()
         return float(row[0])
 
-    def total_por_tipo(self, tipo: str, fecha_inicio: str | None = None, fecha_fin: str | None = None) -> float:
-        """Suma de gastos de un tipo específico, opcionalmente filtrados por rango de fechas."""
-        sql = "SELECT COALESCE(SUM(monto), 0) FROM gastos WHERE tipo = ?"
-        params: list = [tipo]
+    def total_por_tipo(self, tipo: str, fecha_inicio: str | None = None, fecha_fin: str | None = None,
+                      incluir_proyeccion: bool = False) -> float:
+        """Suma de gastos de un tipo específico, excluyendo proyecciones por defecto."""
+        sql = "SELECT COALESCE(SUM(monto), 0) FROM gastos WHERE tipo = ? AND es_proyeccion = ?"
+        params: list = [tipo, int(incluir_proyeccion)]
         if fecha_inicio:
             sql += " AND fecha >= ?"
             params.append(str(fecha_inicio))
@@ -1206,17 +1401,22 @@ class RecurrentesDB:
         modalidad: str = "credito",
         monto_total: float = 0.0,
         fecha_fin: date | str | None = None,
+        tasa_interes: float = 0.0,
     ) -> int:
         """
         Crea la definición de recurrencia y pre-genera los cobros/cuotas.
 
         Modalidades:
         - ``'credito'``: monto_total se divide en cuotas_totales pagos.
-          ``monto_base`` = monto por cuota.
+          Si ``tasa_interes > 0`` las cuotas se calculan con amortización
+          francesa (cuota fija con capital/interés variable).
+          ``monto_base`` = monto por cuota sin interés (o cuota francesa si tasa>0).
         - ``'subscripcion'``: cobro periódico de ``monto_base``.
           Se generan cobros desde ``fecha_inicio`` hasta hoy (o ``fecha_fin``
           si se indicó). Los cobros con fecha anterior a hoy se marcan 'pagado'.
         """
+        from modules.finanzas import calcular_amortizacion
+
         fecha_ini = (
             fecha_inicio
             if isinstance(fecha_inicio, date)
@@ -1238,12 +1438,18 @@ class RecurrentesDB:
                 n += 1
             cuotas_totales = max(n, 1)
 
+        # Calcular tabla de amortización si aplica
+        tabla_amort: list[dict] | None = None
+        if modalidad == "credito" and tasa_interes > 0 and monto_total > 0:
+            tabla_amort = calcular_amortizacion(monto_total, tasa_interes, cuotas_totales)
+            monto_base = tabla_amort[0]["cuota"]  # cuota fija del período 1
+
         with _get_conn() as conn:
             cur = conn.execute(
                 "INSERT INTO gastos_recurrentes "
                 "(detalle, tipo, periodicidad, monto_base, fecha_inicio, "
-                " cuotas_totales, modalidad, monto_total, fecha_fin) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " cuotas_totales, modalidad, monto_total, fecha_fin, tasa_interes) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     detalle.strip(),
                     tipo,
@@ -1254,6 +1460,7 @@ class RecurrentesDB:
                     modalidad,
                     float(monto_total),
                     fecha_fin_parsed.isoformat() if fecha_fin_parsed else None,
+                    float(tasa_interes),
                 ),
             )
             rec_id = cur.lastrowid
@@ -1263,11 +1470,16 @@ class RecurrentesDB:
                     "pagado" if modalidad == "subscripcion" and fecha_c < hoy
                     else "pendiente"
                 )
+                # Monto de la cuota: usar tabla de amortización si existe
+                if tabla_amort is not None:
+                    monto_cuota_i = float(tabla_amort[i]["cuota"])
+                else:
+                    monto_cuota_i = float(monto_base)
                 conn.execute(
                     "INSERT INTO gastos_recurrentes_cuotas "
                     "(recurrente_id, numero_cuota, fecha, monto, estado) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (rec_id, i + 1, fecha_c.isoformat(), float(monto_base), estado),
+                    (rec_id, i + 1, fecha_c.isoformat(), monto_cuota_i, estado),
                 )
         return rec_id
 
@@ -1278,7 +1490,7 @@ class RecurrentesDB:
                 """
                 SELECT r.id, r.detalle, r.tipo, r.periodicidad, r.monto_base,
                        r.fecha_inicio, r.cuotas_totales, r.activo, r.modalidad,
-                       r.monto_total, r.fecha_fin,
+                       r.monto_total, r.fecha_fin, r.tasa_interes,
                        COUNT(CASE WHEN c.estado = 'pagado' THEN 1 END) AS cuotas_pagadas
                 FROM gastos_recurrentes r
                 LEFT JOIN gastos_recurrentes_cuotas c ON c.recurrente_id = r.id
@@ -1300,6 +1512,7 @@ class RecurrentesDB:
         modalidad: str = "credito",
         monto_total: float = 0.0,
         fecha_fin: date | str | None = None,
+        tasa_interes: float = 0.0,
     ) -> None:
         """Actualiza la cabecera de la recurrencia (no regenera cuotas)."""
         fecha_str = (
@@ -1318,7 +1531,7 @@ class RecurrentesDB:
                 "UPDATE gastos_recurrentes "
                 "SET detalle = ?, tipo = ?, periodicidad = ?, monto_base = ?, "
                 "    fecha_inicio = ?, cuotas_totales = ?, modalidad = ?, "
-                "    monto_total = ?, fecha_fin = ? "
+                "    monto_total = ?, fecha_fin = ?, tasa_interes = ? "
                 "WHERE id = ?",
                 (
                     detalle.strip(),
@@ -1330,6 +1543,7 @@ class RecurrentesDB:
                     modalidad,
                     float(monto_total),
                     fecha_fin_str,
+                    float(tasa_interes),
                     rec_id,
                 ),
             )
@@ -1506,4 +1720,362 @@ def config_set(clave: str, valor: float) -> None:
             " ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
             (clave, str(float(valor))),
         )
+
+
+# ---------------------------------------------------------------------------
+# API pública — Remuneraciones
+# ---------------------------------------------------------------------------
+
+class RemuneracionesDB:
+    """CRUD para la tabla `remuneraciones` (sueldos, bonos, honorarios, comisiones)."""
+
+    TIPOS = ["Sueldo", "Bono", "Honorario", "Comisión"]
+
+    def agregar(
+        self,
+        fecha: "date | str",
+        nombre: str,
+        rol: str,
+        tipo: str,
+        monto: float,
+        pct_comision: float = 0.0,
+    ) -> int:
+        """Inserta una nueva remuneración. Retorna el id generado."""
+        fecha_str = fecha.isoformat() if isinstance(fecha, date) else str(fecha)
+        with _get_conn() as conn:
+            cur = conn.execute(
+                "INSERT INTO remuneraciones (fecha, nombre, rol, tipo, monto, pct_comision) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (fecha_str, nombre.strip(), rol.strip(), tipo, float(monto), float(pct_comision)),
+            )
+            return cur.lastrowid
+
+    def listar(
+        self,
+        fecha_inicio: str | None = None,
+        fecha_fin: str | None = None,
+    ) -> list[dict]:
+        """Retorna remuneraciones en orden descendente, filtradas opcionalmente por rango."""
+        sql = "SELECT id, fecha, nombre, rol, tipo, monto, pct_comision FROM remuneraciones"
+        params: list = []
+        conds: list[str] = []
+        if fecha_inicio:
+            conds.append("fecha >= ?")
+            params.append(str(fecha_inicio))
+        if fecha_fin:
+            conds.append("fecha <= ?")
+            params.append(str(fecha_fin))
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        sql += " ORDER BY fecha DESC, id DESC"
+        with _get_conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def actualizar(
+        self,
+        rem_id: int,
+        fecha: "date | str",
+        nombre: str,
+        rol: str,
+        tipo: str,
+        monto: float,
+        pct_comision: float = 0.0,
+    ) -> None:
+        """Actualiza una remuneración existente."""
+        fecha_str = fecha.isoformat() if isinstance(fecha, date) else str(fecha)
+        with _get_conn() as conn:
+            conn.execute(
+                "UPDATE remuneraciones "
+                "SET fecha = ?, nombre = ?, rol = ?, tipo = ?, monto = ?, pct_comision = ? "
+                "WHERE id = ?",
+                (fecha_str, nombre.strip(), rol.strip(), tipo, float(monto), float(pct_comision), rem_id),
+            )
+
+    def eliminar(self, rem_id: int) -> None:
+        """Elimina una remuneración por su id."""
+        with _get_conn() as conn:
+            conn.execute("DELETE FROM remuneraciones WHERE id = ?", (rem_id,))
+
+    def total(
+        self,
+        fecha_inicio: str | None = None,
+        fecha_fin: str | None = None,
+    ) -> float:
+        """Suma total de remuneraciones, opcionalmente filtrada por rango de fechas."""
+        sql = "SELECT COALESCE(SUM(monto), 0) FROM remuneraciones"
+        params: list = []
+        conds: list[str] = []
+        if fecha_inicio:
+            conds.append("fecha >= ?")
+            params.append(str(fecha_inicio))
+        if fecha_fin:
+            conds.append("fecha <= ?")
+            params.append(str(fecha_fin))
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        with _get_conn() as conn:
+            row = conn.execute(sql, params).fetchone()
+        return float(row[0])
+
+    def total_por_tipo(
+        self,
+        tipo: str,
+        fecha_inicio: str | None = None,
+        fecha_fin: str | None = None,
+    ) -> float:
+        """Suma de remuneraciones de un tipo específico."""
+        sql = "SELECT COALESCE(SUM(monto), 0) FROM remuneraciones WHERE tipo = ?"
+        params: list = [tipo]
+        if fecha_inicio:
+            sql += " AND fecha >= ?"
+            params.append(str(fecha_inicio))
+        if fecha_fin:
+            sql += " AND fecha <= ?"
+            params.append(str(fecha_fin))
+        with _get_conn() as conn:
+            row = conn.execute(sql, params).fetchone()
+        return float(row[0])
+
+    def listar_por_nombre(
+        self,
+        nombre: str,
+        fecha_inicio: str | None = None,
+        fecha_fin: str | None = None,
+    ) -> list[dict]:
+        """Retorna remuneraciones de un nombre/persona específica."""
+        sql = "SELECT id, fecha, nombre, rol, tipo, monto, pct_comision FROM remuneraciones WHERE nombre = ?"
+        params: list = [nombre]
+        if fecha_inicio:
+            sql += " AND fecha >= ?"
+            params.append(str(fecha_inicio))
+        if fecha_fin:
+            sql += " AND fecha <= ?"
+            params.append(str(fecha_fin))
+        sql += " ORDER BY fecha DESC, id DESC"
+        with _get_conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# API pública — Meta de ventas
+# ---------------------------------------------------------------------------
+
+class MetaVentasDB:
+    """CRUD para `meta_ventas` (objetivo mensual de ingresos y pedidos)."""
+
+    def upsert(self, anio: int, mes: int, meta_ingresos: float, meta_pedidos: int) -> None:
+        """Crea o actualiza la meta de ventas para un mes dado."""
+        with _get_conn() as conn:
+            conn.execute(
+                "INSERT INTO meta_ventas (anio, mes, meta_ingresos, meta_pedidos) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(anio, mes) DO UPDATE SET "
+                "meta_ingresos = excluded.meta_ingresos, "
+                "meta_pedidos  = excluded.meta_pedidos",
+                (int(anio), int(mes), float(meta_ingresos), int(meta_pedidos)),
+            )
+
+    def obtener(self, anio: int, mes: int) -> dict | None:
+        """Retorna la meta para el mes indicado, o None si no existe."""
+        with _get_conn() as conn:
+            row = conn.execute(
+                "SELECT id, anio, mes, meta_ingresos, meta_pedidos "
+                "FROM meta_ventas WHERE anio = ? AND mes = ?",
+                (int(anio), int(mes)),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def listar(self) -> list[dict]:
+        """Retorna todas las metas ordenadas cronológicamente."""
+        with _get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, anio, mes, meta_ingresos, meta_pedidos "
+                "FROM meta_ventas ORDER BY anio DESC, mes DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def eliminar(self, anio: int, mes: int) -> None:
+        """Elimina la meta del mes indicado."""
+        with _get_conn() as conn:
+            conn.execute(
+                "DELETE FROM meta_ventas WHERE anio = ? AND mes = ?",
+                (int(anio), int(mes)),
+            )
+
+
+# ---------------------------------------------------------------------------
+# API pública — Presupuesto por categoría
+# ---------------------------------------------------------------------------
+
+class PresupuestoDB:
+    """CRUD para `presupuestos` (gasto planificado por categoría y mes)."""
+
+    CATEGORIAS = [
+        "Remuneraciones", "Insumos", "Marketing", "Arriendo",
+        "Software", "Transporte", "Otro",
+    ]
+
+    def upsert(self, anio: int, mes: int, categoria: str, monto: float) -> None:
+        """Crea o actualiza el presupuesto de una categoría en un mes."""
+        with _get_conn() as conn:
+            conn.execute(
+                "INSERT INTO presupuestos (anio, mes, categoria, monto_presupuestado) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(anio, mes, categoria) DO UPDATE SET "
+                "monto_presupuestado = excluded.monto_presupuestado",
+                (int(anio), int(mes), categoria.strip(), float(monto)),
+            )
+
+    def listar(self, anio: int | None = None, mes: int | None = None) -> list[dict]:
+        """Retorna presupuestos, opcionalmente filtrados por año y/o mes."""
+        sql = "SELECT id, anio, mes, categoria, monto_presupuestado FROM presupuestos"
+        params: list = []
+        conds: list[str] = []
+        if anio is not None:
+            conds.append("anio = ?")
+            params.append(int(anio))
+        if mes is not None:
+            conds.append("mes = ?")
+            params.append(int(mes))
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        sql += " ORDER BY anio DESC, mes DESC, categoria ASC"
+        with _get_conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def eliminar(self, anio: int, mes: int, categoria: str) -> None:
+        """Elimina la entrada de presupuesto para el mes y categoría dados."""
+        with _get_conn() as conn:
+            conn.execute(
+                "DELETE FROM presupuestos WHERE anio = ? AND mes = ? AND categoria = ?",
+                (int(anio), int(mes), categoria.strip()),
+            )
+
+    def total_presupuestado(self, anio: int, mes: int) -> float:
+        """Suma del presupuesto total para un mes dado."""
+        with _get_conn() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(monto_presupuestado), 0) "
+                "FROM presupuestos WHERE anio = ? AND mes = ?",
+                (int(anio), int(mes)),
+            ).fetchone()
+        return float(row[0])
+
+
+# ---------------------------------------------------------------------------
+# API pública — Caja Chica
+# ---------------------------------------------------------------------------
+
+class CajaChicaDB:
+    """Gestión de sesiones y movimientos de caja chica."""
+
+    TIPOS_MOV = ["ingreso", "egreso"]
+    CATEGORIAS = [
+        "Ventas efectivo", "Cambio", "Gastos operacionales",
+        "Retiro", "Depósito", "Otro",
+    ]
+
+    # ── Sesiones ──────────────────────────────────────────────────────────
+
+    def abrir_caja(self, fecha: date | str, fondo_inicial: float, nota: str = "") -> int:
+        """Abre una nueva sesión de caja. Retorna el sesion_id generado."""
+        fecha_str = fecha.isoformat() if isinstance(fecha, date) else str(fecha)
+        with _get_conn() as conn:
+            cur = conn.execute(
+                "INSERT INTO caja_sesiones (fecha, tipo, fondo_esperado, nota, estado) "
+                "VALUES (?, 'apertura', ?, ?, 'abierta')",
+                (fecha_str, float(fondo_inicial), nota.strip()),
+            )
+            return cur.lastrowid
+
+    def sesion_activa(self) -> dict | None:
+        """Retorna la sesión con estado='abierta', o None si no existe ninguna."""
+        with _get_conn() as conn:
+            row = conn.execute(
+                "SELECT id, fecha, tipo, fondo_esperado, nota, estado "
+                "FROM caja_sesiones WHERE estado = 'abierta' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        return dict(row) if row else None
+
+    def cerrar_caja(self, sesion_id: int, fondo_contado: float, nota: str = "") -> dict:
+        """Cierra la sesión, calcula diferencia y retorna info del cierre."""
+        saldo = self.saldo_teorico(sesion_id)
+        diferencia = fondo_contado - saldo
+        with _get_conn() as conn:
+            conn.execute(
+                "UPDATE caja_sesiones "
+                "SET estado='cerrada', fondo_contado=?, diferencia=?, nota=? "
+                "WHERE id=?",
+                (float(fondo_contado), float(diferencia), nota.strip(), int(sesion_id)),
+            )
+        return {
+            "sesion_id": sesion_id,
+            "saldo_teorico": saldo,
+            "fondo_contado": fondo_contado,
+            "diferencia": diferencia,
+        }
+
+    def historial_sesiones(self, n: int = 30) -> list[dict]:
+        """Retorna las últimas n sesiones ordenadas por id descendente."""
+        with _get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, fecha, tipo, fondo_esperado, fondo_contado, diferencia, nota, estado "
+                "FROM caja_sesiones ORDER BY id DESC LIMIT ?",
+                (int(n),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ── Movimientos ───────────────────────────────────────────────────────
+
+    def registrar_movimiento(
+        self,
+        sesion_id: int,
+        tipo: str,
+        monto: float,
+        concepto: str,
+        categoria: str = "",
+    ) -> int:
+        """Registra un movimiento en la sesión indicada. Retorna el id generado."""
+        if tipo not in self.TIPOS_MOV:
+            raise ValueError(f"tipo debe ser uno de {self.TIPOS_MOV}")
+        hora = datetime.now().strftime("%H:%M:%S")
+        with _get_conn() as conn:
+            cur = conn.execute(
+                "INSERT INTO caja_movimientos (sesion_id, hora, tipo, monto, concepto, categoria) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (int(sesion_id), hora, tipo, float(monto), concepto.strip(), categoria.strip()),
+            )
+            return cur.lastrowid
+
+    def movimientos_sesion(self, sesion_id: int) -> list[dict]:
+        """Retorna todos los movimientos de una sesión, ordenados por id."""
+        with _get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, sesion_id, hora, tipo, monto, concepto, categoria "
+                "FROM caja_movimientos WHERE sesion_id = ? ORDER BY id ASC",
+                (int(sesion_id),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def saldo_teorico(self, sesion_id: int) -> float:
+        """Calcula: fondo_esperado + Σingresos − Σegresos para la sesión."""
+        with _get_conn() as conn:
+            row_fondo = conn.execute(
+                "SELECT fondo_esperado FROM caja_sesiones WHERE id = ?",
+                (int(sesion_id),),
+            ).fetchone()
+            if row_fondo is None:
+                raise ValueError(f"Sesión {sesion_id} no existe")
+            fondo = float(row_fondo[0])
+            row_mov = conn.execute(
+                "SELECT "
+                "  COALESCE(SUM(CASE WHEN tipo='ingreso' THEN monto ELSE 0 END), 0) AS ing, "
+                "  COALESCE(SUM(CASE WHEN tipo='egreso'  THEN monto ELSE 0 END), 0) AS egr "
+                "FROM caja_movimientos WHERE sesion_id = ?",
+                (int(sesion_id),),
+            ).fetchone()
+        return fondo + float(row_mov[0]) - float(row_mov[1])
 

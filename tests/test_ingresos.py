@@ -559,6 +559,29 @@ class TestIngresosRecurrentesSubscripcion:
         cobros_despues = len(db.listar_cobros(rid))
         assert cobros_despues == cobros_antes
 
+    def test_sincronizar_con_fecha_fin_y_genera_cobros_faltantes(self):
+        """Cubre la rama fecha_fin en sincronizar_subscripciones (IngresosRecurrentesDB)."""
+        from datetime import timedelta
+        db = IngresosRecurrentesDB()
+        hoy = date.today()
+        inicio = hoy - timedelta(days=65)  # ~2 meses atras
+        fin = (hoy + timedelta(days=10)).isoformat()
+        rid = db.agregar("Sub con fin", "Fijo", "mensual", 1_000, inicio, 1,
+                         modalidad="subscripcion", fecha_fin=fin)
+        cobros_originales = len(db.listar_cobros(rid))
+        # Reducir cuotas_totales para que sincronizar deba regenerar
+        with db_module._get_conn() as conn:
+            conn.execute(
+                "UPDATE ingresos_recurrentes SET cuotas_totales = 1 WHERE id = ?", (rid,)
+            )
+            conn.execute(
+                "DELETE FROM ingresos_recurrentes_cobros "
+                "WHERE recurrente_id = ? AND numero_cobro > 1", (rid,)
+            )
+        db.sincronizar_subscripciones()
+        cobros_tras_sync = len(db.listar_cobros(rid))
+        assert cobros_tras_sync >= cobros_originales
+
 
 # ===========================================================================
 # TestFechaCobro

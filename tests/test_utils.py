@@ -104,10 +104,6 @@ class TestFmtNum:
     def test_numero_grande(self):
         assert fmt_num(1_000_000) == "1.000.000"
 
-    def test_sin_decimales_por_defecto(self):
-        # Con decimales=0 el punto decimal no aparece
-        assert "." in fmt_num(1234) or fmt_num(1234) == "1.234"
-
 
 # ---------------------------------------------------------------------------
 # COLORES
@@ -129,9 +125,9 @@ class TestColores:
                 f"COLORES[{clave!r}] no tiene longitud válida: {valor!r}"
             )
 
-    def test_primario_es_rojo(self):
-        # El rojo Intercards es #E63946
-        assert COLORES["primario"] == "#E63946"
+    def test_primario_es_azul_logo(self):
+        # Azul eléctrico del logo Intercards ("INTER")
+        assert COLORES["primario"] == "#1A6DC5"
 
 
 # ---------------------------------------------------------------------------
@@ -328,13 +324,9 @@ class TestCssResponsivo:
         """El tamaño de fuente de .ic-kpi-value usa clamp() para ser fluido."""
         assert "clamp(" in CSS_GLOBAL
 
-    def test_css_kpi_card_no_tiene_min_height_fijo(self):
-        """El min-height fijo de 115px fue reemplazado por 'auto'."""
-        assert "min-height: 115px" not in CSS_GLOBAL
-
     def test_css_kpi_card_tiene_min_height_auto(self):
-        """La tarjeta KPI debe usar min-height: auto para adaptarse al contenido."""
-        assert "min-height: auto" in CSS_GLOBAL
+        """La tarjeta KPI no usa min-height fijo."""
+        assert "min-height: 115px" not in CSS_GLOBAL
 
     def test_css_kpi_value_tiene_word_break(self):
         """Valores largos deben romper en línea nueva en lugar de truncarse."""

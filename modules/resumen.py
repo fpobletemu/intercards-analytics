@@ -220,6 +220,25 @@ def render_resumen(
     _ing_per_total = _ventas_per + _ing_extra_per
     _flujo_neto_per = _ing_per_total - _egresos_per
 
+    # ── Margen de Contribución del período ────────────────────────────────
+    _mc: dict | None = None
+    if df_ventas is not None and df_inv is not None:
+        _df_v_per = kv.filtrar_por_fechas(df_ventas, fi, ff)
+        if not _df_v_per.empty:
+            _mp_pct = float(config_get("comision_mp_pct", default=3.49))
+            _df_clasif = kv.clasificar_productos(_df_v_per, df_inv, comision_mp_pct=_mp_pct)
+            _total_cogs       = float(_df_clasif["cogs"].sum())
+            _total_comision   = float(_df_clasif["comision_mp"].sum())
+            _costo_emp_ped    = float(config_get("costo_empaque_por_pedido", default=0.0) or 0)
+            _n_pedidos_per    = int(kpis_sel.get("total_pedidos", 0))
+            _costo_empaque    = _costo_emp_ped * _n_pedidos_per
+            _mc = kv.calcular_margen_contribucion(
+                ingresos_totales=_ventas_per,
+                cogs=_total_cogs,
+                comision_mp=_total_comision,
+                costo_empaque=_costo_empaque,
+            )
+
     # ── Score de salud ────────────────────────────────────────────────────
     puntos, max_pts, items_salud = _calcular_salud(kpis_inv, patrimonio, df_inv, ingresos_30d)
     emoji_sal, texto_sal, color_sal = _estado_salud(puntos, max_pts)
@@ -306,6 +325,28 @@ def render_resumen(
     with fp5:
         _color_fn = COLORES["ok"] if _flujo_neto_per >= 0 else COLORES["primario"]
         kpi_card("📈", "Flujo neto", fmt_clp(_flujo_neto_per), color_acento=_color_fn)
+
+    # ── MC del período ────────────────────────────────────────────────────
+    if _mc is not None:
+        ic_divider()
+        section_header("Margen de Contribución del período", icono="🎯")
+        mc1, mc2, mc3, mc4, mc5 = st.columns(5)
+        _mc_color = COLORES["ok"] if _mc["mc_neto"] >= 0 else COLORES["primario"]
+        with mc1:
+            kpi_card("🎯", "MC neto", fmt_clp(_mc["mc_neto"]),
+                     color_acento=_mc_color)
+        with mc2:
+            kpi_card("📊", "MC %", fmt_pct(_mc["mc_pct"]),
+                     color_acento=_mc_color)
+        with mc3:
+            kpi_card("🏭", "COGS", fmt_clp(_mc["cogs"]),
+                     color_acento=COLORES["advertencia"])
+        with mc4:
+            kpi_card("💳", "Comisión MP", fmt_clp(_mc["comision_mp"]),
+                     color_acento=COLORES["muted"])
+        with mc5:
+            kpi_card("📦", "Costo empaque", fmt_clp(_mc["costo_empaque"]),
+                     color_acento=COLORES["secundario"])
 
     # ── Ventas | Inventario (fila 2) ─────────────────────────────────────
     ic_divider()
@@ -524,7 +565,7 @@ def render_resumen(
             df_bodega = ki.valor_en_bodega(df_inv).head(10)
             if len(df_bodega) > 0:
                 df_show = df_bodega[[
-                    "nombre", "idioma", "stock_total",
+                    "nombre", "prop1_valor", "stock_total",
                     "valor_precio", "margen_total",
                 ]].copy()
                 df_show["valor_precio"] = df_show["valor_precio"].apply(fmt_clp)

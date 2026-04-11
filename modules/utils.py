@@ -48,23 +48,26 @@ def logo_img_tag(height: int = 36) -> str:
 # ---------------------------------------------------------------------------
 
 COLORES = {
-    "primario":   "#E63946",   # rojo intercards
-    "secundario": "#457B9D",   # azul acero
-    "acento":     "#F4A261",   # naranja
-    "ok":         "#2A9D8F",   # verde oscuro
-    "advertencia":"#E9C46A",   # amarillo
-    "fondo":      "#F8F9FA",
-    "texto":      "#1D3557",
+    # Paleta basada en el logo Intercards:  INTER=azul eléctrico / CARDS=naranja-ámbar
+    "primario":    "#1A6DC5",   # Azul eléctrico (INTER)
+    "primario_h":  "#1559A8",   # Azul hover
+    "secundario":  "#F07820",   # Naranja logo  (CARDS)
+    "acento":      "#F5BF18",   # Dorado estrella
+    "ok":          "#22A080",   # Verde éxito
+    "advertencia": "#E8A817",   # Ámbar aviso
+    "peligro":     "#E03040",   # Rojo peligro / deltas negativos
+    "fondo":       "#EEF3FB",   # Fondo general azul muy claro
+    "texto":       "#0C1F3F",   # Azul marino profundo
     # Tokens adicionales del design system
-    "superficie": "#FFFFFF",
-    "borde":      "#E5E9EF",
-    "muted":      "#6B7A8D",
+    "superficie":  "#FFFFFF",
+    "borde":       "#D8E3F0",
+    "muted":       "#5A7A9F",
 }
 
 # Paleta categórica para series múltiples en gráficos
 PALETA_CHARTS = [
-    "#E63946", "#457B9D", "#2A9D8F", "#F4A261",
-    "#E9C46A", "#A8DADC", "#6D6875", "#B5838D",
+    "#1A6DC5", "#F07820", "#22A080", "#F5BF18",
+    "#E03040", "#7CB9F0", "#9B5DE5", "#F4A261",
 ]
 
 # ---------------------------------------------------------------------------
@@ -99,60 +102,100 @@ def fmt_num(valor: float, decimales: int = 0) -> str:
 # CSS global de la app
 # ---------------------------------------------------------------------------
 
-# CSS custom properties (design tokens, se calculan una sola vez)
+# CSS custom properties — design tokens
 _CSS_TOKENS = f"""
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+
 :root {{
+  /* ── Marca / Logo ──────────────────────────────── */
   --ic-primary:      {COLORES['primario']};
-  --ic-primary-10:   {COLORES['primario']}1A;
-  --ic-primary-20:   {COLORES['primario']}33;
-  --ic-secondary:    {COLORES['secundario']};
-  --ic-secondary-10: {COLORES['secundario']}1A;
+  --ic-primary-h:    {COLORES['primario_h']};
+  --ic-primary-10:   rgba(26,109,197,0.10);
+  --ic-primary-20:   rgba(26,109,197,0.20);
+
+  --ic-orange:       {COLORES['secundario']};
+  --ic-orange-10:    rgba(240,120,32,0.10);
+  --ic-orange-20:    rgba(240,120,32,0.20);
+
+  --ic-gold:         {COLORES['acento']};
+  --ic-gold-15:      rgba(245,191,24,0.15);
+
+  /* ── Semánticos ────────────────────────────────── */
   --ic-ok:           {COLORES['ok']};
-  --ic-ok-10:        {COLORES['ok']}1A;
+  --ic-ok-10:        rgba(34,160,128,0.10);
   --ic-warn:         {COLORES['advertencia']};
-  --ic-warn-15:      {COLORES['advertencia']}26;
+  --ic-warn-15:      rgba(232,168,23,0.15);
+  --ic-danger:       {COLORES['peligro']};
+  --ic-danger-10:    rgba(224,48,64,0.10);
+
+  /* ── Aliases de compatibilidad ─────────────────── */
+  --ic-secondary:    var(--ic-orange);
+  --ic-secondary-10: var(--ic-orange-10);
+  --ic-acento:       var(--ic-gold);
+  --ic-advertencia:  var(--ic-warn);
+  --ic-warn-legado:  var(--ic-warn-15);
+
+  /* ── Tonos neutros ─────────────────────────────── */
   --ic-text:         {COLORES['texto']};
   --ic-text-muted:   {COLORES['muted']};
   --ic-border:       {COLORES['borde']};
   --ic-surface:      {COLORES['superficie']};
-  --ic-bg:           #F5F7FA;
+  --ic-bg:           {COLORES['fondo']};
+
+  /* ── Geometría ─────────────────────────────────── */
   --radius:          12px;
-  --radius-sm:       6px;
-  --shadow:          0 2px 8px rgba(29,53,87,0.07);
-  --shadow-md:       0 6px 24px rgba(29,53,87,0.11);
+  --radius-sm:       8px;
+  --radius-xs:       5px;
+  --shadow:          0 2px 10px rgba(12,31,63,0.08);
+  --shadow-md:       0 8px 32px rgba(12,31,63,0.13);
+  --shadow-lg:       0 16px 48px rgba(12,31,63,0.17);
   --transition:      0.18s ease;
+  --font:            'Inter', system-ui, -apple-system, sans-serif;
 }}
 </style>
 """
 
-# Reglas CSS del design system (string regular — sin f-string para evitar escape de llaves)
 _CSS_RULES = """
 <style>
-/* ================================================
-   INTERCARDS ANALYTICS • Design System
-   ================================================ */
+/* ════════════════════════════════════════════════════
+   INTERCARDS ANALYTICS — Design System v2
+   Paleta: Azul eléctrico (#1A6DC5) · Naranja (#F07820)
+   ════════════════════════════════════════════════════ */
 
-/* --- Base ---------------------------------------- */
-.main { background: var(--ic-bg); }
+/* ── Tipografía global ─────────────────────────────── */
+html, body, [class*="css"] {
+  font-family: var(--font) !important;
+}
+
+/* ── Base layout ────────────────────────────────────── */
+.main {
+  background: var(--ic-bg) !important;
+}
 .main > .block-container {
-  padding-top: 1.5rem;
-  padding-bottom: 2.5rem;
-  max-width: 1380px;
+  padding-top: 1.25rem;
+  padding-bottom: 3rem;
+  max-width: 1400px;
 }
 
-/* --- Sidebar ------------------------------------- */
+/* ── Sidebar ─────────────────────────────────────────── */
 [data-testid="stSidebar"] {
-  background: linear-gradient(175deg, #1D3557 0%, #112240 100%);
+  background: linear-gradient(168deg, #0D2A5A 0%, #081B3E 55%, #050F25 100%) !important;
+  border-right: 1px solid rgba(26,109,197,0.25) !important;
 }
-[data-testid="stSidebar"] * { color: rgba(255,255,255,0.88) !important; }
-/* Form controls have a light background — restore dark text */
+[data-testid="stSidebar"] > div:first-child {
+  padding-top: 1.4rem;
+}
+[data-testid="stSidebar"] * { color: rgba(220,232,255,0.90) !important; }
+
+/* Form controls — dark text on light bg */
 [data-testid="stSidebar"] input,
 [data-testid="stSidebar"] textarea,
 [data-testid="stSidebar"] [data-baseweb="base-input"] input,
-[data-testid="stSidebar"] [data-baseweb="input"] input,
-[data-testid="stSidebar"] [data-testid="stNumberInput"] input { color: var(--ic-text) !important; }
-/* Selectboxes, dropdowns and their options — dark text on light bg */
+[data-testid="stSidebar"] [data-testid="stNumberInput"] input {
+  color: var(--ic-text) !important;
+}
+/* Selectboxes */
 [data-testid="stSidebar"] [data-baseweb="select"] span,
 [data-testid="stSidebar"] [data-baseweb="select"] div,
 [data-testid="stSidebar"] [data-baseweb="popover"] li,
@@ -160,74 +203,102 @@ _CSS_RULES = """
 [data-testid="stSidebar"] [role="option"],
 [data-testid="stSidebar"] [role="option"] *,
 [data-testid="stSidebar"] [data-baseweb="menu"] *,
-[data-testid="stSidebar"] [data-baseweb="select"] [data-testid="stMarkdownContainer"],
-[data-testid="stSidebar"] .stSelectbox [data-baseweb="select"] > div { color: var(--ic-text) !important; }
-/* Date-input value text */
+[data-testid="stSidebar"] .stSelectbox [data-baseweb="select"] > div {
+  color: var(--ic-text) !important;
+}
 [data-testid="stSidebar"] [data-testid="stDateInput"] input { color: var(--ic-text) !important; }
-/* Buttons — dark text on their default light bg */
-[data-testid="stSidebar"] button[kind="secondary"],
-[data-testid="stSidebar"] button[kind="secondary"] p,
-[data-testid="stSidebar"] button[kind="secondary"] span,
-[data-testid="stSidebar"] .stButton button,
-[data-testid="stSidebar"] .stButton button p,
-[data-testid="stSidebar"] .stButton button span,
-[data-testid="stSidebar"] .stDownloadButton button,
-[data-testid="stSidebar"] .stDownloadButton button p { color: var(--ic-text) !important; }
-/* File uploader text */
-[data-testid="stSidebar"] [data-testid="stFileUploaderDropzoneInstructions"],
-[data-testid="stSidebar"] [data-testid="stFileUploaderDropzoneInstructions"] span,
-[data-testid="stSidebar"] [data-testid="stFileUploaderDropzoneInstructions"] div,
-[data-testid="stSidebar"] [data-testid="stFileUploaderDropzoneInstructions"] small,
-[data-testid="stSidebar"] [data-testid="stFileUploaderDropzoneInstructions"] button { color: rgba(255,255,255,0.65) !important; }
-/* Alert boxes keep their semantic colors */
-[data-testid="stSidebar"] [data-testid="stAlert"],
-[data-testid="stSidebar"] [data-testid="stAlert"] p,
-[data-testid="stSidebar"] [data-testid="stAlert"] span { color: inherit !important; }
+
+/* Buttons in sidebar */
+[data-testid="stSidebar"] button,
+[data-testid="stSidebar"] button * { color: var(--ic-text) !important; }
+[data-testid="stSidebar"] .stButton > button,
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button {
+  background: rgba(255,255,255,0.90) !important;
+  border: 1px solid rgba(255,255,255,0.25) !important;
+}
+[data-testid="stSidebar"] .stButton > button:hover {
+  background: #FFFFFF !important;
+  color: var(--ic-primary) !important;
+}
+[data-testid="stSidebar"] .stButton > button[kind="primary"],
+[data-testid="stSidebar"] .stButton > button[data-testid="baseButton-primary"] {
+  background: var(--ic-primary) !important;
+  border-color: var(--ic-primary) !important;
+  color: #FFFFFF !important;
+}
+[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover {
+  background: var(--ic-primary-h) !important;
+  color: #FFFFFF !important;
+}
+[data-testid="stSidebar"] [data-baseweb="select"] [role="option"],
+[data-testid="stSidebar"] [data-baseweb="popover"],
+[data-testid="stSidebar"] [data-baseweb="popover"] * { color: var(--ic-text) !important; }
+
+/* Sidebar headings */
 [data-testid="stSidebar"] h2 {
-  color: rgba(255,255,255,0.45) !important;
-  font-size: 0.68rem !important;
-  font-weight: 700 !important;
+  color: rgba(240,120,32,0.75) !important;
+  font-size: 0.65rem !important;
+  font-weight: 800 !important;
   text-transform: uppercase !important;
-  letter-spacing: 0.12em !important;
-  margin: 1.2rem 0 0.5rem 0 !important;
+  letter-spacing: 0.14em !important;
+  margin: 1.4rem 0 0.5rem 0 !important;
   border-bottom: none !important;
   padding-bottom: 0 !important;
 }
 [data-testid="stSidebar"] hr {
-  border-color: rgba(255,255,255,0.10) !important;
-  margin: 0.6rem 0 !important;
+  border-color: rgba(255,255,255,0.08) !important;
+  margin: 0.7rem 0 !important;
 }
 [data-testid="stSidebar"] label,
 [data-testid="stSidebar"] .stDateInput label {
-  font-size: 0.72rem !important;
-  opacity: 0.6 !important;
+  font-size: 0.70rem !important;
+  color: rgba(180,205,255,0.70) !important;
   text-transform: uppercase !important;
-  letter-spacing: 0.05em !important;
+  letter-spacing: 0.06em !important;
+  font-weight: 600 !important;
 }
 [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {
-  background: rgba(255,255,255,0.06) !important;
-  border: 1px dashed rgba(255,255,255,0.20) !important;
+  background: rgba(255,255,255,0.05) !important;
+  border: 1.5px dashed rgba(255,255,255,0.18) !important;
   border-radius: var(--radius-sm) !important;
 }
+[data-testid="stSidebar"] [data-testid="stFileUploaderDropzoneInstructions"],
+[data-testid="stSidebar"] [data-testid="stFileUploaderDropzoneInstructions"] * {
+  color: rgba(255,255,255,0.55) !important;
+}
+[data-testid="stSidebar"] [data-testid="stAlert"],
+[data-testid="stSidebar"] [data-testid="stAlert"] * { color: inherit !important; }
 [data-testid="stSidebar"] .stCaption p,
-[data-testid="stSidebar"] small { font-size: 0.70rem !important; opacity: 0.50 !important; }
+[data-testid="stSidebar"] small { font-size: 0.69rem !important; opacity: 0.50 !important; }
 
-/* --- Tabs ---------------------------------------- */
+/* ── Sidebar accent strip (borde naranja lateral) ────── */
+[data-testid="stSidebar"]::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0;
+  width: 3px; height: 100%;
+  background: linear-gradient(180deg, var(--ic-orange) 0%, var(--ic-primary) 60%, transparent 100%);
+  border-radius: 0 2px 2px 0;
+  z-index: 1;
+}
+
+/* ── Tabs ───────────────────────────────────────────── */
 [data-testid="stTabs"] [role="tablist"] {
-  gap: 2px;
+  gap: 1px;
   border-bottom: 2px solid var(--ic-border);
   background: transparent;
   padding: 0;
 }
 [data-testid="stTabs"] [role="tab"] {
-  border-radius: 8px 8px 0 0 !important;
-  padding: 0.55rem 1.1rem !important;
-  font-size: 0.87rem !important;
+  border-radius: 10px 10px 0 0 !important;
+  padding: 0.55rem 1.15rem !important;
+  font-size: 0.86rem !important;
   font-weight: 500 !important;
   color: var(--ic-text-muted) !important;
   background: transparent !important;
   border: none !important;
   transition: background var(--transition), color var(--transition) !important;
+  letter-spacing: 0.01em !important;
 }
 [data-testid="stTabs"] [role="tab"]:hover {
   color: var(--ic-primary) !important;
@@ -237,131 +308,167 @@ _CSS_RULES = """
   color: var(--ic-primary) !important;
   font-weight: 700 !important;
   background: var(--ic-primary-10) !important;
-  border-bottom: 2px solid var(--ic-primary) !important;
+  border-bottom: 3px solid var(--ic-primary) !important;
   margin-bottom: -2px !important;
 }
 
-/* --- KPI Cards ----------------------------------- */
+/* ── Page header ────────────────────────────────────── */
+.ic-page-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 1rem 1.5rem;
+  background: linear-gradient(135deg, #0D2A5A 0%, #1A6DC5 70%, #225EA8 100%);
+  border-radius: var(--radius);
+  margin-bottom: 1.5rem;
+  box-shadow: var(--shadow-md);
+  position: relative;
+  overflow: hidden;
+}
+.ic-page-header::before {
+  content: '';
+  position: absolute; top: 0; right: 0;
+  width: 240px; height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(240,120,32,0.18));
+  pointer-events: none;
+}
+.ic-page-header::after {
+  content: '';
+  position: absolute; bottom: 0; left: 0;
+  width: 100%; height: 3px;
+  background: linear-gradient(90deg, var(--ic-orange), var(--ic-gold), var(--ic-primary));
+}
+.ic-page-title {
+  font-size: 1.55rem; font-weight: 800;
+  color: #FFFFFF !important;
+  display: flex; align-items: center; gap: 0.6rem; line-height: 1.2;
+}
+.ic-page-subtitle {
+  font-size: 0.76rem; color: rgba(200,220,255,0.80); margin-top: 4px;
+}
+.ic-status-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+.ic-status-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 0.70rem; font-weight: 600;
+  padding: 5px 12px; border-radius: 20px; white-space: nowrap;
+  backdrop-filter: blur(4px);
+}
+.ic-status-chip.ok     { background: rgba(34,160,128,0.20); color: #8DFFD8; border: 1px solid rgba(34,160,128,0.35); }
+.ic-status-chip.warn   { background: rgba(232,168,23,0.20);  color: var(--ic-gold); border: 1px solid rgba(232,168,23,0.35); }
+.ic-status-chip.error  { background: rgba(224,48,64,0.20);   color: #FFB0B8; border: 1px solid rgba(224,48,64,0.35); }
+.ic-status-chip.period { background: rgba(255,255,255,0.12); color: rgba(220,232,255,0.90); border: 1px solid rgba(255,255,255,0.20); }
+
+/* ── KPI Cards ──────────────────────────────────────── */
 .ic-kpi-card {
   background: var(--ic-surface);
   border-radius: var(--radius);
-  padding: clamp(0.75rem, 1vw, 1.1rem) clamp(0.85rem, 1.1vw, 1.25rem) clamp(0.7rem, 0.9vw, 1rem) clamp(0.85rem, 1.1vw, 1.25rem);
+  padding: clamp(0.85rem, 1.1vw, 1.2rem) clamp(0.9rem, 1.1vw, 1.3rem);
   border: 1px solid var(--ic-border);
   box-shadow: var(--shadow);
   transition: box-shadow var(--transition), transform var(--transition);
-  min-height: auto;
+  position: relative; overflow: hidden;
 }
-.ic-kpi-card:hover { box-shadow: var(--shadow-md); transform: translateY(-2px); }
-.ic-kpi-icon  { font-size: clamp(1.1rem, 1.3vw, 1.4rem); line-height: 1; margin-bottom: 6px; display: block; }
+.ic-kpi-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+/* Glow de acento en hover */
+.ic-kpi-card::after {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  background: inherit;
+  opacity: 0;
+  transition: opacity var(--transition);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.ic-kpi-card:hover::after { opacity: 1; }
+.ic-kpi-icon  { font-size: clamp(1.1rem, 1.3vw, 1.4rem); line-height: 1; margin-bottom: 8px; display: block; }
 .ic-kpi-label {
-  font-size: clamp(0.60rem, 0.6vw, 0.68rem);
+  font-size: clamp(0.60rem, 0.6vw, 0.67rem);
   text-transform: uppercase;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.10em;
   color: var(--ic-text-muted);
   font-weight: 700;
-  margin-bottom: 5px;
+  margin-bottom: 6px;
 }
 .ic-kpi-value {
   font-size: clamp(1.05rem, 1.5vw, 1.65rem);
   font-weight: 800;
   color: var(--ic-text);
-  line-height: 1.2;
+  line-height: 1.15;
   word-break: break-word;
   overflow-wrap: break-word;
+  letter-spacing: -0.02em;
 }
 .ic-delta {
   display: inline-flex; align-items: center; gap: 3px;
-  font-size: 0.72rem; font-weight: 600;
-  margin-top: 7px; padding: 2px 8px; border-radius: 20px;
+  font-size: 0.71rem; font-weight: 700;
+  margin-top: 8px; padding: 3px 9px; border-radius: 20px;
 }
-.ic-delta.positive { color: var(--ic-ok);      background: var(--ic-ok-10); }
-.ic-delta.negative { color: var(--ic-primary);  background: var(--ic-primary-10); }
+.ic-delta.positive { color: var(--ic-ok);     background: var(--ic-ok-10); }
+.ic-delta.negative { color: var(--ic-danger);  background: var(--ic-danger-10); }
 .ic-delta.neutral  { color: var(--ic-text-muted); background: var(--ic-bg); }
 
-/* --- Section Headers ----------------------------- */
+/* ── Section Headers ────────────────────────────────── */
 .ic-section {
-  display: flex; align-items: flex-start; gap: 0.7rem;
-  margin: 1.6rem 0 0.9rem 0;
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid var(--ic-border);
+  display: flex; align-items: flex-start; gap: 0.8rem;
+  margin: 1.8rem 0 1rem 0;
+  padding: 0.6rem 0 0.6rem 0.9rem;
+  border-left: 3px solid var(--ic-orange);
+  background: linear-gradient(90deg, var(--ic-orange-10) 0%, transparent 60%);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
 }
-.ic-section-icon { font-size: 1.3rem; line-height: 1.4; flex-shrink: 0; }
+.ic-section-icon { font-size: 1.2rem; line-height: 1.45; flex-shrink: 0; }
 .ic-section-title {
-  font-size: 1.05rem !important; font-weight: 700 !important;
+  font-size: 1.0rem !important; font-weight: 700 !important;
   color: var(--ic-text) !important;
   margin: 0 0 2px 0 !important; padding: 0 !important; border: none !important;
 }
-.ic-section-sub { font-size: 0.78rem; color: var(--ic-text-muted); margin: 0; }
+.ic-section-sub { font-size: 0.77rem; color: var(--ic-text-muted); margin: 0; }
 h2 { color: var(--ic-text); border-bottom: none; padding-bottom: 0; }
-h3 { color: var(--ic-secondary); }
+h3 { color: var(--ic-primary); font-weight: 700; }
 
-/* --- Badges -------------------------------------- */
+/* ── Badges ─────────────────────────────────────────── */
 .ic-badge {
   display: inline-flex; align-items: center;
   padding: 2px 9px; border-radius: 20px;
-  font-size: 0.70rem; font-weight: 700; white-space: nowrap;
+  font-size: 0.69rem; font-weight: 700; white-space: nowrap;
 }
-.ic-badge-ok     { background: var(--ic-ok-10);        color: var(--ic-ok); }
-.ic-badge-warn   { background: var(--ic-warn-15);       color: #8B6914; }
-.ic-badge-danger { background: var(--ic-primary-10);    color: var(--ic-primary); }
-.ic-badge-info   { background: var(--ic-secondary-10);  color: var(--ic-secondary); }
+.ic-badge-ok     { background: var(--ic-ok-10);      color: var(--ic-ok); }
+.ic-badge-warn   { background: var(--ic-warn-15);     color: #7A5800; }
+.ic-badge-danger { background: var(--ic-danger-10);   color: var(--ic-danger); }
+.ic-badge-info   { background: var(--ic-primary-10);  color: var(--ic-primary); }
 
-/* --- Alert / Callout ----------------------------- */
+/* ── Alert / Callout ────────────────────────────────── */
 .ic-alert {
   display: flex; align-items: flex-start; gap: 10px;
-  padding: 12px 14px; border-radius: var(--radius-sm);
+  padding: 13px 16px; border-radius: var(--radius-sm);
   border-left: 3px solid; margin-bottom: 1rem;
 }
-.ic-alert-warn   { background: var(--ic-warn-15);       border-color: var(--ic-warn); }
-.ic-alert-danger { background: var(--ic-primary-10);    border-color: var(--ic-primary); }
-.ic-alert-ok     { background: var(--ic-ok-10);         border-color: var(--ic-ok); }
-.ic-alert-info   { background: var(--ic-secondary-10);  border-color: var(--ic-secondary); }
+.ic-alert-warn   { background: var(--ic-warn-15);    border-color: var(--ic-warn); }
+.ic-alert-danger { background: var(--ic-danger-10);  border-color: var(--ic-danger); }
+.ic-alert-ok     { background: var(--ic-ok-10);      border-color: var(--ic-ok); }
+.ic-alert-info   { background: var(--ic-primary-10); border-color: var(--ic-primary); }
 .ic-alert-icon   { font-size: 1rem; flex-shrink: 0; margin-top: 1px; }
 .ic-alert-title  { font-weight: 700; font-size: 0.85rem; color: var(--ic-text); margin-bottom: 2px; }
-.ic-alert-body   { font-size: 0.78rem; color: var(--ic-text-muted); margin: 0; line-height: 1.4; }
+.ic-alert-body   { font-size: 0.78rem; color: var(--ic-text-muted); margin: 0; line-height: 1.45; }
 
-/* --- Empty State --------------------------------- */
-.ic-empty { text-align: center; padding: 3rem 2rem; color: var(--ic-text-muted); }
-.ic-empty-icon  { font-size: 2.8rem; opacity: 0.35; margin-bottom: 1rem; display: block; }
+/* ── Empty State ─────────────────────────────────────── */
+.ic-empty { text-align: center; padding: 3.5rem 2rem; color: var(--ic-text-muted); }
+.ic-empty-icon  { font-size: 2.8rem; opacity: 0.30; margin-bottom: 1.1rem; display: block; }
 .ic-empty-title { font-size: 1rem; font-weight: 700; color: var(--ic-text); margin-bottom: 0.4rem; }
 .ic-empty-body  { font-size: 0.82rem; opacity: 0.65; max-width: 300px; margin: 0 auto; line-height: 1.5; }
 
-/* --- Page Header --------------------------------- */
-.ic-page-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 0.5rem 0 1.25rem 0;
-  border-bottom: 2px solid var(--ic-border);
-  margin-bottom: 1.25rem;
-}
-.ic-page-title {
-  font-size: 1.55rem; font-weight: 800; color: var(--ic-text);
-  display: flex; align-items: center; gap: 0.45rem; line-height: 1.2;
-}
-.ic-page-subtitle { font-size: 0.77rem; color: var(--ic-text-muted); margin-top: 3px; }
-.ic-status-row { display: flex; gap: 0.7rem; align-items: center; flex-wrap: wrap; }
-.ic-status-chip {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-size: 0.70rem; font-weight: 600;
-  padding: 4px 10px; border-radius: 20px; white-space: nowrap;
-}
-.ic-status-chip.ok     { background: var(--ic-ok-10);       color: var(--ic-ok); }
-.ic-status-chip.warn   { background: var(--ic-warn-15);      color: #8B6914; }
-.ic-status-chip.error  { background: var(--ic-primary-10);   color: var(--ic-primary); }
-.ic-status-chip.period { background: var(--ic-secondary-10); color: var(--ic-secondary); }
-
-/* --- Divider ------------------------------------- */
-.ic-divider { border: none; border-top: 1px solid var(--ic-border); margin: 1.8rem 0; }
-
-/* --- Charts spacing ------------------------------ */
-[data-testid="stVegaLiteChart"] {
-  margin-bottom: 0.5rem;
-}
-.ic-section + [data-testid="column"] [data-testid="stVegaLiteChart"],
-[data-testid="column"] [data-testid="stVegaLiteChart"] {
-  margin-top: 0.3rem;
+/* ── Divider ─────────────────────────────────────────── */
+.ic-divider {
+  border: none;
+  height: 1px;
+  background: linear-gradient(90deg, var(--ic-border) 0%, transparent 100%);
+  margin: 1.8rem 0;
 }
 
-/* --- Missions Panel ------------------------------ */
+/* ── Charts spacing ─────────────────────────────────── */
+[data-testid="stVegaLiteChart"] { margin-bottom: 0.5rem; }
+
+/* ── Mission Panel ───────────────────────────────────── */
 .ic-mission {
   background: linear-gradient(135deg, var(--ic-warn-15) 0%, rgba(255,255,255,0) 80%);
   border: 1.5px solid var(--ic-warn);
@@ -370,156 +477,128 @@ h3 { color: var(--ic-secondary); }
   margin-bottom: 1.4rem;
 }
 .ic-mission-header {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 0.65rem;
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.65rem;
 }
-.ic-mission-title {
-  font-size: 0.88rem; font-weight: 800; color: var(--ic-text);
-  letter-spacing: 0.01em;
-}
+.ic-mission-title  { font-size: 0.88rem; font-weight: 800; color: var(--ic-text); letter-spacing: 0.01em; }
 .ic-mission-counter {
   font-size: 0.70rem; font-weight: 700;
-  background: var(--ic-warn-15); color: #8B6914;
+  background: var(--ic-warn-15); color: #7A5800;
   padding: 3px 10px; border-radius: 20px;
 }
-.ic-mission-product {
-  font-size: 1.05rem; font-weight: 700; color: var(--ic-text); margin-bottom: 3px;
-}
-.ic-mission-meta {
-  font-size: 0.75rem; color: var(--ic-text-muted); margin-bottom: 0;
-}
+.ic-mission-product { font-size: 1.05rem; font-weight: 700; color: var(--ic-text); margin-bottom: 3px; }
+.ic-mission-meta    { font-size: 0.75rem; color: var(--ic-text-muted); margin-bottom: 0; }
 .ic-mission-done {
   display: flex; align-items: center; gap: 0.75rem;
   background: var(--ic-ok-10); border: 1.5px solid var(--ic-ok);
   border-radius: var(--radius); padding: 1rem 1.4rem; margin-bottom: 1.4rem;
 }
-.ic-mission-done-icon { font-size: 1.8rem; }
+.ic-mission-done-icon  { font-size: 1.8rem; }
 .ic-mission-done-title { font-size: 0.95rem; font-weight: 800; color: var(--ic-ok); }
 .ic-mission-done-body  { font-size: 0.78rem; color: var(--ic-text-muted); margin: 0; }
 
-/* --- Gastos / Inversiones Panel ------------------ */
+/* ── Gastos / Inversiones Panel ─────────────────────── */
 .ic-gasto-row {
   display: grid; grid-template-columns: auto 1fr auto auto;
   align-items: center; gap: 0.75rem;
-  padding: 0.6rem 0.9rem;
+  padding: 0.65rem 0.9rem;
   border-bottom: 1px solid var(--ic-border);
   font-size: 0.82rem;
 }
 .ic-gasto-row:last-child { border-bottom: none; }
-.ic-gasto-fecha  { color: var(--ic-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ic-gasto-fecha   { color: var(--ic-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ic-gasto-detalle { color: var(--ic-text); font-weight: 500; }
-.ic-gasto-monto  { color: var(--ic-primary); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ic-gasto-monto   { color: var(--ic-danger); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ic-gasto-table {
   border: 1px solid var(--ic-border); border-radius: var(--radius-sm);
   overflow: hidden; margin-top: 0.8rem; margin-bottom: 1rem;
 }
 .ic-patrimonio {
-  background: linear-gradient(135deg, var(--ic-secondary-10) 0%, rgba(255,255,255,0) 80%);
-  border: 1.5px solid var(--ic-secondary);
+  background: linear-gradient(135deg, var(--ic-primary-10) 0%, rgba(255,255,255,0) 80%);
+  border: 1.5px solid var(--ic-primary);
   border-radius: var(--radius); padding: 1rem 1.4rem; margin-top: 1rem;
   display: flex; align-items: baseline; gap: 0.6rem;
 }
-.ic-patrimonio-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.07em; font-weight: 600; color: var(--ic-text-muted); }
-.ic-patrimonio-value { font-size: 1.55rem; font-weight: 800; color: var(--ic-text); }
+.ic-patrimonio-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.07em; font-weight: 700; color: var(--ic-text-muted); }
+.ic-patrimonio-value { font-size: 1.55rem; font-weight: 800; color: var(--ic-primary); }
 
-/* --- Tables -------------------------------------- */
+/* ── Tables ─────────────────────────────────────────── */
 [data-testid="stDataFrame"] {
   border-radius: var(--radius-sm) !important;
   border: 1px solid var(--ic-border) !important;
   overflow: hidden !important;
 }
 
-/* --- Metrics (legacy) ---------------------------- */
+/* ── Metrics (legacy) ────────────────────────────────── */
 [data-testid="stMetricValue"] {
   font-size: 1.55rem !important; font-weight: 800 !important;
   color: var(--ic-text) !important;
 }
 [data-testid="stMetricLabel"] p {
-  font-size: 0.72rem !important; text-transform: uppercase !important;
-  letter-spacing: 0.07em !important; font-weight: 600 !important;
+  font-size: 0.71rem !important; text-transform: uppercase !important;
+  letter-spacing: 0.08em !important; font-weight: 700 !important;
   color: var(--ic-text-muted) !important;
 }
 
-/* --- Buttons ------------------------------------- */
-/* Default (secondary) buttons: dark text on light bg */
+/* ── Buttons ─────────────────────────────────────────── */
 .stButton > button,
 [data-testid="stDownloadButton"] > button,
 .stDownloadButton > button {
   border-radius: var(--radius-sm) !important;
   font-weight: 500 !important;
   color: var(--ic-text) !important;
+  transition: var(--transition) !important;
 }
-/* Primary buttons: white text on red bg */
 .stButton > button[kind="primary"],
 .stButton > button[data-testid="baseButton-primary"] {
-  background: var(--ic-primary) !important;
+  background: linear-gradient(135deg, var(--ic-primary) 0%, #1559A8 100%) !important;
   border-color: var(--ic-primary) !important;
   border-radius: var(--radius-sm) !important;
   font-weight: 600 !important;
   color: #FFFFFF !important;
+  box-shadow: 0 3px 12px rgba(26,109,197,0.30) !important;
   transition: var(--transition) !important;
 }
 .stButton > button[kind="primary"]:hover,
 .stButton > button[data-testid="baseButton-primary"]:hover {
-  background: #C1101C !important;
-  border-color: #C1101C !important;
-  box-shadow: 0 4px 14px rgba(230,57,70,0.28) !important;
+  background: linear-gradient(135deg, #1559A8 0%, #0D3D7A 100%) !important;
+  box-shadow: 0 5px 18px rgba(26,109,197,0.40) !important;
   color: #FFFFFF !important;
-}
-/* Sidebar buttons: override the global white-text rule for ALL button elements
-   (includes file-uploader "Browse files", number-input steppers, date pickers, etc.) */
-[data-testid="stSidebar"] button {
-  color: var(--ic-text) !important;
-}
-[data-testid="stSidebar"] .stButton > button,
-[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button {
-  background: rgba(255,255,255,0.90) !important;
-  border: 1px solid rgba(255,255,255,0.30) !important;
-}
-[data-testid="stSidebar"] .stButton > button:hover,
-[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button:hover {
-  background: #FFFFFF !important;
-  color: var(--ic-primary) !important;
-}
-/* Primary buttons inside sidebar: white text on red bg */
-[data-testid="stSidebar"] .stButton > button[kind="primary"],
-[data-testid="stSidebar"] .stButton > button[data-testid="baseButton-primary"] {
-  background: var(--ic-primary) !important;
-  border-color: var(--ic-primary) !important;
-  color: #FFFFFF !important;
-}
-[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover,
-[data-testid="stSidebar"] .stButton > button[data-testid="baseButton-primary"]:hover {
-  background: #C1101C !important;
-  border-color: #C1101C !important;
-  color: #FFFFFF !important;
-}
-/* Sidebar select/dropdown popover: dark text on white bg */
-[data-testid="stSidebar"] [data-baseweb="select"] [role="option"],
-[data-testid="stSidebar"] [data-baseweb="popover"],
-[data-testid="stSidebar"] [data-baseweb="popover"] * {
-  color: var(--ic-text) !important;
+  transform: translateY(-1px);
 }
 
-/* --- Expanders ----------------------------------- */
+/* ── Expanders ───────────────────────────────────────── */
 [data-testid="stExpander"] {
   border: 1px solid var(--ic-border) !important;
   border-radius: var(--radius-sm) !important;
   overflow: hidden !important;
   background: var(--ic-surface) !important;
+  box-shadow: var(--shadow) !important;
+}
+[data-testid="stExpander"] summary {
+  font-weight: 600 !important;
+  font-size: 0.88rem !important;
 }
 
-/* --- Responsive breakpoints --------------------- */
+/* ── Forms ───────────────────────────────────────────── */
+[data-testid="stForm"] {
+  border: 1px solid var(--ic-border) !important;
+  border-radius: var(--radius) !important;
+  background: var(--ic-surface) !important;
+  padding: 1rem !important;
+  box-shadow: var(--shadow) !important;
+}
+
+/* ── Responsive ──────────────────────────────────────── */
 @media (max-width: 1100px) {
   .ic-kpi-value { font-size: clamp(0.95rem, 1.3vw, 1.3rem); }
-  .ic-kpi-card  { padding: 0.85rem 0.95rem 0.8rem 0.95rem; }
+  .ic-kpi-card  { padding: 0.85rem 0.95rem; }
 }
 @media (max-width: 768px) {
   .main > .block-container { padding-left: 1rem !important; padding-right: 1rem !important; }
   .ic-kpi-value { font-size: 0.95rem; }
   .ic-kpi-card  { padding: 0.7rem 0.8rem; }
-  .ic-kpi-icon  { font-size: 1rem; margin-bottom: 4px; }
-  .ic-kpi-label { font-size: 0.58rem; letter-spacing: 0.06em; }
+  .ic-page-header { padding: 0.8rem 1rem; }
+  .ic-page-title  { font-size: 1.1rem; }
 }
 </style>
 """
@@ -555,7 +634,7 @@ def kpi_card(
         delta_positivo:  True=verde, False=rojo, None=gris.
         color_acento:    Color hex para el borde superior.
     """
-    acento = color_acento or COLORES["primario"]
+    acento = color_acento or COLORES["secundario"]  # naranja por defecto
     if delta:
         cls  = "positive" if delta_positivo is True else ("negative" if delta_positivo is False else "neutral")
         sign = "▲" if delta_positivo is True else ("▼" if delta_positivo is False else "—")
@@ -640,16 +719,17 @@ def page_header(
             for texto, tipo in chips
         )
         chips_html = f'<div class="ic-status-row">{items}</div>'
-    _logo = logo_img_tag(height=44)
+    _logo = logo_img_tag(height=40)
     _title_inner = (
-        f'{_logo}' if _logo
-        else f'🃏 {titulo}'
+        f'<span style="filter:drop-shadow(0 2px 4px rgba(0,0,0,0.25))">{_logo}</span>'
+        if _logo else f'🃏 {titulo}'
     )
     st.markdown(
         f'<div class="ic-page-header">'
-        f'<div style="display:flex;flex-direction:column;justify-content:center;">'
-        f'<div class="ic-page-title">{_title_inner}</div>'
-        f'{sub_html}</div>'
+        f'<div style="display:flex;align-items:center;gap:1rem;">'
+        f'{_title_inner}'
+        f'<div>{sub_html}</div>'
+        f'</div>'
         f'{chips_html}</div>',
         unsafe_allow_html=True,
     )
@@ -705,15 +785,15 @@ def _aplicar_tema(chart: alt.Chart, titulo: str, height: int) -> alt.Chart:
         .configure_axis(
             labelFontSize=11, titleFontSize=12,
             labelColor=COLORES["muted"], titleColor=COLORES["muted"],
-            gridColor="#EEEFF2",
+            gridColor="#E4EBF5",
             domainColor=COLORES["borde"], tickColor=COLORES["borde"],
-            labelFont="system-ui, sans-serif",
-            titleFont="system-ui, sans-serif",
+            labelFont="'Inter', system-ui, sans-serif",
+            titleFont="'Inter', system-ui, sans-serif",
             labelLimit=180,
         )
         .configure_title(
             fontSize=14, fontWeight=700,
-            color=COLORES["texto"], font="system-ui, sans-serif",
+            color=COLORES["texto"], font="'Inter', system-ui, sans-serif",
         )
         .configure_view(strokeWidth=0)
         .configure_legend(
@@ -753,7 +833,7 @@ def grafico_barras(
         label_limite: Máx. píxeles para etiquetas de texto en el eje de categorías.
         label_angulo: Ángulo de las etiquetas del eje X en barras verticales.
     """
-    color   = color or COLORES["primario"]
+    color   = color or COLORES["primario"]  # azul eléctrico por defecto
     tooltip = tooltip or [x, y]
 
     # Format the y column in tooltip when a number format is given

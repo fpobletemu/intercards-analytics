@@ -104,7 +104,7 @@ def _limpiar_numero(serie: pd.Series) -> pd.Series:
 
 def _normalizar_fecha(serie: pd.Series) -> pd.Series:
     """Convierte strings de fecha a datetime, tolerando formatos mixtos."""
-    return pd.to_datetime(serie, dayfirst=True, errors="coerce")
+    return pd.to_datetime(serie, format="mixed", dayfirst=True, errors="coerce")
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +276,7 @@ def cargar_inventario(ruta: Optional[Path] = None) -> pd.DataFrame:
         "Nombre":                            "nombre",
         "Categorías":                        "categorias",
         "Nombre de propiedad 1":             "prop1_nombre",
-        "Valor de propiedad 1":              "idioma",
+        "Valor de propiedad 1":              "prop1_valor",
         "Nombre de propiedad 2":             "prop2_nombre",
         "Valor de propiedad 2":              "prop2_valor",
         "Nombre de propiedad 3":             "prop3_nombre",
@@ -292,6 +292,7 @@ def cargar_inventario(ruta: Optional[Path] = None) -> pd.DataFrame:
         "SKU":                               "sku",
         "Código de barras":                  "codigo_barras",
         "Mostrar en mi tienda en línea":     "mostrar_tienda",
+        "Mostrar en tienda":                 "mostrar_tienda",
         "Envío sin cargo":                   "envio_sin_cargo",
         "Descripción":                       "descripcion",
         "Tags":                              "tags",

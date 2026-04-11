@@ -22,7 +22,13 @@ import pandas as pd
 import pytest
 
 from modules.kpis_ventas import (
+    CUADRANTE_BEST_SELLER,
+    CUADRANTE_CAZADOR,
+    CUADRANTE_REVISAR,
+    CUADRANTE_VOLUMEN,
     calcular_kpis_globales,
+    calcular_margen_contribucion,
+    clasificar_productos,
     distribucion_estados_pedido,
     filtrar_por_fechas,
     ticket_promedio_por_canal,
@@ -252,10 +258,6 @@ class TestTopProductosPorMes:
         for col in ["mes", "producto", "ingresos", "unidades"]:
             assert col in df.columns
 
-    def test_retorna_dataframe(self, df_ventas):
-        df = top_productos_por_mes(df_ventas)
-        assert isinstance(df, pd.DataFrame)
-
     def test_solo_top_n_productos(self, df_ventas):
         df = top_productos_por_mes(df_ventas, top_n=2)
         assert df["producto"].nunique() <= 2
@@ -339,3 +341,324 @@ class TestFiltrarPorFechas:
             fecha_fin=pd.Timestamp("2025-12-31"),
         )
         assert len(df) == 0
+
+
+# ---------------------------------------------------------------------------
+# clasificar_productos
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def ventas_clasificacion():
+    """
+    Ventas sintéticas con nombres que coinciden exactamente con inventario.
+    4 productos con comportamientos diferenciados para cubrir los 4 cuadrantes.
+    """
+    data = {
+        "pedido_id":     [1, 2, 3, 4, 5, 6, 7, 8],
+        "fecha":         pd.to_datetime(["2024-01-10"] * 8),
+        "producto":      ["Alpha", "Alpha", "Alpha", "Beta", "Beta", "Gamma", "Delta", "Delta"],
+        "cantidad":      [10, 5, 8, 1, 1, 4, 1, 1],
+        "ingreso_linea": [50000, 25000, 40000, 3000, 3000, 12000, 8000, 8000],
+        "descuento":     [0.0] * 8,
+        "costo_envio":   [0.0] * 8,
+        "total":         [50000, 25000, 40000, 3000, 3000, 12000, 8000, 8000],
+        "subtotal":      [50000, 25000, 40000, 3000, 3000, 12000, 8000, 8000],
+        "canal":         ["Web"] * 8,
+        "region":        ["RM"] * 8,
+        "metodo_pago":   ["Tarjeta", "MercadoPago", "Tarjeta", "Tarjeta", "MercadoPago",
+                          "Tarjeta", "Tarjeta", "Tarjeta"],
+        "estado_pedido": ["Archivado"] * 8,
+        "estado_pago":   ["Pago"] * 8,
+        "estado_envio":  ["Enviado"] * 8,
+        "moneda":        ["CLP"] * 8,
+        "precio_producto": [5000.0] * 8,
+        "fecha_pago":    pd.to_datetime(["2024-01-10"] * 8),
+        "fecha_envio":   pd.to_datetime(["2024-01-11"] * 8),
+        "fecha_cancelacion": [pd.NaT] * 8,
+        "comprador":     ["Test"] * 8,
+        "email":         ["t@t.com"] * 8,
+        "ciudad":        ["Santiago"] * 8,
+        "pais":          ["Chile"] * 8,
+        "sku":           ["A1", "A1", "A1", "B1", "B1", "C1", "D1", "D1"],
+        "sucursal":      ["Mirador"] * 8,
+    }
+    return pd.DataFrame(data)
+
+
+@pytest.fixture
+def inventario_clasificacion():
+    """
+    Inventario sintético con nombres que coinciden exactamente con ventas_clasificacion.
+    """
+    data = {
+        "url_id":        ["a", "b", "c", "d"],
+        "nombre":        ["Alpha", "Beta", "Gamma", "Delta"],
+        "idioma":        ["EN", "EN", "EN", "EN"],
+        "categorias":    ["TCG"] * 4,
+        "precio":        [5000.0, 3000.0, 3000.0, 8000.0],
+        "precio_promo":  [None] * 4,
+        "costo":         [2000.0, 1000.0, 2000.0, 9000.0],  # Delta costo>precio → margen neg
+        "stock_mirador": [20, 10, 5, 2],
+        "stock_centro":  [10, 5, 3, 1],
+        "stock_total":   [30, 15, 8, 3],  # Alpha y Beta rotación alta con estos stocks
+        "sku":           ["A1", "B1", "C1", "D1"],
+        "codigo_barras": ["1111", "2222", "3333", "4444"],
+        "peso_kg":       [0.1] * 4,
+        "es_fisico":     ["Sí"] * 4,
+        "marca":         ["Marca"] * 4,
+        "descripcion":   ["Desc"] * 4,
+        "tags":          ["tag"] * 4,
+        "prop1_nombre":  ["Idioma"] * 4,
+        "prop2_nombre":  [None] * 4,
+        "prop2_valor":   [None] * 4,
+    }
+    return pd.DataFrame(data)
+
+
+class TestClasificarProductos:
+    COLUMNAS_ESPERADAS = [
+        "producto", "unidades_vendidas", "ingresos", "cogs",
+        "comision_mp", "margen_bruto", "margen_pct",
+        "stock_actual", "rotacion", "cuadrante",
+    ]
+
+    def test_columnas_presentes(self, ventas_clasificacion, inventario_clasificacion):
+        df = clasificar_productos(ventas_clasificacion, inventario_clasificacion)
+        for col in self.COLUMNAS_ESPERADAS:
+            assert col in df.columns, f"Falta columna: {col}"
+
+    def test_cantidad_filas_igual_productos_distintos(
+        self, ventas_clasificacion, inventario_clasificacion
+    ):
+        df = clasificar_productos(ventas_clasificacion, inventario_clasificacion)
+        # 4 productos distintos en ventas_clasificacion
+        assert len(df) == 4
+
+    def test_ventas_vacio_retorna_vacio(self, inventario_clasificacion):
+        df_empty = pd.DataFrame(columns=[
+            "pedido_id", "fecha", "producto", "cantidad", "ingreso_linea",
+            "descuento", "costo_envio", "total", "subtotal", "canal", "region",
+            "metodo_pago", "estado_pedido", "estado_pago", "estado_envio",
+            "moneda", "precio_producto", "fecha_pago", "fecha_envio",
+            "fecha_cancelacion", "comprador", "email", "ciudad", "pais",
+            "sku", "sucursal",
+        ])
+        df = clasificar_productos(df_empty, inventario_clasificacion)
+        assert isinstance(df, pd.DataFrame)
+        assert len(df) == 0
+
+    def test_cuadrante_no_nulo(self, ventas_clasificacion, inventario_clasificacion):
+        df = clasificar_productos(ventas_clasificacion, inventario_clasificacion)
+        assert df["cuadrante"].notna().all()
+
+    def test_cuadrantes_validos(self, ventas_clasificacion, inventario_clasificacion):
+        cuadrantes_validos = {
+            CUADRANTE_BEST_SELLER, CUADRANTE_CAZADOR,
+            CUADRANTE_VOLUMEN, CUADRANTE_REVISAR,
+        }
+        df = clasificar_productos(ventas_clasificacion, inventario_clasificacion)
+        assert set(df["cuadrante"].unique()).issubset(cuadrantes_validos)
+
+    def test_margen_bruto_alpha(self, ventas_clasificacion, inventario_clasificacion):
+        df = clasificar_productos(ventas_clasificacion, inventario_clasificacion)
+        row = df[df["producto"] == "Alpha"].iloc[0]
+        # ingresos = 50000+25000+40000 = 115000, cogs = 23*2000 = 46000
+        assert abs(row["ingresos"] - 115000) < 0.01
+        assert abs(row["cogs"] - 46000) < 0.01
+        assert abs(row["margen_bruto"] - 69000) < 0.01
+
+    def test_margen_pct_alpha(self, ventas_clasificacion, inventario_clasificacion):
+        df = clasificar_productos(ventas_clasificacion, inventario_clasificacion)
+        row = df[df["producto"] == "Alpha"].iloc[0]
+        # margen_pct = 69000/115000*100 ≈ 60%
+        assert abs(row["margen_pct"] - 60.0) < 0.01
+
+    def test_delta_tiene_margen_negativo(self, ventas_clasificacion, inventario_clasificacion):
+        # Delta: price=8000, costo=9000 → margen negativo
+        df = clasificar_productos(ventas_clasificacion, inventario_clasificacion)
+        row = df[df["producto"] == "Delta"].iloc[0]
+        assert row["margen_bruto"] < 0
+        assert row["margen_pct"] < 0
+
+    def test_comision_mp_se_resta(self, ventas_clasificacion, inventario_clasificacion):
+        # Alpha tiene 1 línea MercadoPago con ingreso=25000
+        # comision = 25000 * 5/100 = 1250
+        # margen_bruto = 115000 - 46000 - 1250 = 67750
+        df_sin = clasificar_productos(ventas_clasificacion, inventario_clasificacion, comision_mp_pct=0.0)
+        df_con = clasificar_productos(ventas_clasificacion, inventario_clasificacion, comision_mp_pct=5.0)
+        margen_sin = df_sin[df_sin["producto"] == "Alpha"]["margen_bruto"].iloc[0]
+        margen_con = df_con[df_con["producto"] == "Alpha"]["margen_bruto"].iloc[0]
+        assert margen_con < margen_sin
+
+    def test_comision_mp_exacta(self, ventas_clasificacion, inventario_clasificacion):
+        # Alpha tiene 1 línea MercadoPago: ingreso=25000 → comision = 25000 * 0.05 = 1250
+        df = clasificar_productos(ventas_clasificacion, inventario_clasificacion, comision_mp_pct=5.0)
+        row = df[df["producto"] == "Alpha"].iloc[0]
+        assert abs(row["comision_mp"] - 1250.0) < 0.01
+
+    def test_rotacion_alpha_positiva(self, ventas_clasificacion, inventario_clasificacion):
+        # Alpha: 23 unidades vendidas, stock=30 → rotacion = 23/30
+        df = clasificar_productos(ventas_clasificacion, inventario_clasificacion)
+        row = df[df["producto"] == "Alpha"].iloc[0]
+        expected_rot = 23 / 30
+        assert abs(row["rotacion"] - round(expected_rot, 3)) < 0.001
+
+    def test_sin_costos_fixture_original(self, df_ventas, df_inventario):
+        """Con el fixture original (nombres difieren), la función no debe lanzar excepción."""
+        df = clasificar_productos(df_ventas, df_inventario)
+        assert isinstance(df, pd.DataFrame)
+        assert len(df) == df_ventas["producto"].nunique()
+
+    def test_match_parcial_inventario(self, df_ventas, df_inventario):
+        """Productos ventas 'Pokemon A EN' deben encontrar costo por match parcial."""
+        df = clasificar_productos(df_ventas, df_inventario)
+        row = df[df["producto"] == "Pokemon A EN"].iloc[0]
+        # costo de "Pokemon A" (nombre) en inventario: 5000 (fila EN) o 4000 (fila ESP)?
+        # El match parcial devuelve el primero que encuentre → 5000
+        # unidades: 3, ingresos: 30000, cogs: 15000
+        assert row["costo"] if "costo" in df.columns else row["cogs"] >= 0
+
+    def test_buscar_costo_retorna_none_si_no_hay_match(self):
+        """Cuando el producto no coincide con ningún nombre de inventario, cuadrante=Revisar."""
+        df_v = pd.DataFrame({
+            "pedido_id": [1], "fecha": pd.to_datetime(["2024-01-01"]),
+            "producto": ["DESCONOCIDO XYZ"], "cantidad": [1],
+            "precio_producto": [10_000.0], "ingreso_linea": [10_000.0],
+            "comision_mp": [0.0],
+            "descuento": [0.0], "costo_envio": [0.0], "canal": ["Web"],
+            "metodo_pago": ["Efectivo"], "estado": ["Pagado"],
+            "sucursal": ["Online"], "total": [10_000.0],
+        })
+        df_i = pd.DataFrame({
+            "nombre": ["Pokemon A"], "costo": [5_000.0],
+            "precio": [10_000.0], "stock_total": [5],
+        })
+        df = clasificar_productos(df_v, df_i)
+        # Sin match parcial → costo=0 → cuadrante ⚠️ Revisar
+        assert "⚠️ Revisar" in df.iloc[0]["cuadrante"]
+
+    def test_clasificar_dataset_pequeno_usa_mediana(self):
+        """Con < 4 productos con costo > 0, usa medianas en vez de quantiles."""
+        df_v = pd.DataFrame({
+            "pedido_id": [1, 2], "fecha": pd.to_datetime(["2024-01-01", "2024-01-02"]),
+            "producto": ["Prod A", "Prod B"], "cantidad": [2, 1],
+            "precio_producto": [5_000.0, 8_000.0],
+            "ingreso_linea": [10_000.0, 8_000.0],
+            "comision_mp": [0.0, 0.0],
+            "descuento": [0.0, 0.0], "costo_envio": [0.0, 0.0],
+            "canal": ["Web", "Web"], "metodo_pago": ["MP", "MP"],
+            "estado": ["Pagado", "Pagado"], "sucursal": ["Online", "Online"],
+            "total": [10_000.0, 8_000.0],
+        })
+        df_i = pd.DataFrame({
+            "nombre": ["Prod A", "Prod B"],
+            "costo": [2_000.0, 3_000.0],
+            "precio": [5_000.0, 8_000.0],
+            "stock_total": [10, 5],
+        })
+        df = clasificar_productos(df_v, df_i)
+        assert isinstance(df, pd.DataFrame)
+        assert len(df) == 2
+        assert "cuadrante" in df.columns
+
+
+# ---------------------------------------------------------------------------
+# calcular_margen_contribucion
+# ---------------------------------------------------------------------------
+
+class TestCalcularMargenContribucion:
+    def test_margen_basico(self):
+        result = calcular_margen_contribucion(100000, 60000, 2000, 1000)
+        assert result["mc_neto"] == 37000.0
+        assert result["mc_pct"] == 37.0
+        assert result["mc_bruto"] == 40000.0
+
+    def test_margen_sin_comision_ni_empaque(self):
+        result = calcular_margen_contribucion(100000, 40000, 0, 0)
+        assert result["mc_neto"] == 60000.0
+        assert result["mc_pct"] == 60.0
+
+    def test_margen_negativo(self):
+        # COGS > ingresos → margen negativo
+        result = calcular_margen_contribucion(50000, 70000, 0, 0)
+        assert result["mc_neto"] < 0
+        assert result["mc_pct"] < 0
+
+    def test_ingresos_cero_no_divide(self):
+        # No debe lanzar ZeroDivisionError
+        result = calcular_margen_contribucion(0, 0, 0, 0)
+        assert result["mc_pct"] == 0.0
+
+    def test_claves_retornadas(self):
+        result = calcular_margen_contribucion(100000, 50000, 3000, 2000)
+        for key in ["mc_bruto", "mc_neto", "mc_pct", "cogs", "comision_mp", "costo_empaque"]:
+            assert key in result
+
+    def test_valores_redondeados(self):
+        result = calcular_margen_contribucion(100000, 33333.333, 0, 0)
+        # mc_bruto = 100000 - 33333.333 = 66666.667 → redondeado a 2 decimales
+        assert result["mc_bruto"] == round(66666.667, 2)
+
+
+# ---------------------------------------------------------------------------
+# MC calculado desde clasificar_productos (pipeline integración)
+# ---------------------------------------------------------------------------
+
+class TestMCDesdeClasificacion:
+    """
+    Verifica que el pipeline clasificar_productos → calcular_margen_contribucion
+    produzca un MC coherente con los datos de ventas e inventario de las fixtures.
+
+    Fixture df_ventas / df_inventario:
+      clasificar_productos usa mean(costo) por nombre de producto:
+        Pokemon A EN: mean(5000, 4000) = 4500, 3 unidades → cogs = 13500
+        Pokemon B ESP: costo = 8000, 1 unidad → cogs = 8000
+        Pokemon C ESP: costo = 10000, 3 unidades → cogs = 30000
+        cogs_total = 13500 + 8000 + 30000 = 51500
+        ingresos_productos = 59000
+    """
+
+    def test_cogs_total_correcto(self, df_ventas, df_inventario):
+        df = clasificar_productos(df_ventas, df_inventario, comision_mp_pct=0.0)
+        cogs_total = df["cogs"].sum()
+        # clasificar_productos usa costo medio por nombre de producto:
+        # Pokemon A EN: mean(5000,4000)=4500 × 3 = 13500
+        # Pokemon B ESP: 8000 × 1 = 8000
+        # Pokemon C ESP: 10000 × 3 = 30000 → total = 51500
+        assert abs(cogs_total - 51500.0) < 1.0
+
+    def test_mc_neto_sin_comision_ni_empaque(self, df_ventas, df_inventario):
+        df = clasificar_productos(df_ventas, df_inventario, comision_mp_pct=0.0)
+        cogs_total = float(df["cogs"].sum())
+        comision   = float(df["comision_mp"].sum())
+        mc = calcular_margen_contribucion(59000.0, cogs_total, comision, 0.0)
+        # MC neto = 59000 - 51500 - 0 - 0 = 7500
+        assert abs(mc["mc_neto"] - 7500.0) < 1.0
+
+    def test_mc_se_reduce_con_empaque(self, df_ventas, df_inventario):
+        df = clasificar_productos(df_ventas, df_inventario, comision_mp_pct=0.0)
+        cogs_total = float(df["cogs"].sum())
+        comision   = float(df["comision_mp"].sum())
+        mc_sin = calcular_margen_contribucion(59000.0, cogs_total, comision, 0.0)
+        mc_con = calcular_margen_contribucion(59000.0, cogs_total, comision, 5000.0)
+        assert mc_con["mc_neto"] < mc_sin["mc_neto"]
+        assert abs(mc_sin["mc_neto"] - mc_con["mc_neto"] - 5000.0) < 0.1
+
+    def test_mc_pct_consistente_con_mc_neto(self, df_ventas, df_inventario):
+        df = clasificar_productos(df_ventas, df_inventario, comision_mp_pct=0.0)
+        cogs_total = float(df["cogs"].sum())
+        comision   = float(df["comision_mp"].sum())
+        mc = calcular_margen_contribucion(59000.0, cogs_total, comision, 0.0)
+        esperado_pct = mc["mc_neto"] / 59000.0 * 100
+        assert abs(mc["mc_pct"] - esperado_pct) < 0.1
+
+    def test_mc_negativo_cuando_cogs_superan_ingresos(self, df_ventas, df_inventario):
+        # Forzar cogs = 0 para que sea controlable; verificar que con cogs > ingresos da MC negativo
+        mc = calcular_margen_contribucion(
+            ingresos_totales=10000.0,
+            cogs=15000.0,
+            comision_mp=0.0,
+            costo_empaque=0.0,
+        )
+        assert mc["mc_neto"] < 0
+        assert mc["mc_pct"] < 0

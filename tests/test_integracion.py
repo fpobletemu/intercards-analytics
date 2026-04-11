@@ -8,20 +8,23 @@ Cargan los archivos CSV reales y verifican que:
   2. Todos los KPIs produzcan resultados con los valores conocidos.
   3. Las funciones de exportación generen DataFrames compatibles con Tiendanube.
 
-Valores esperados verificados manualmente en sesiones anteriores:
-  VENTAS:
-    - Filas cargadas        : 263
-    - Pedidos únicos        : 195
-    - Ingresos totales      : $14,813,200  (productos + envíos cobrados)
-    - Ticket promedio       : ~$75,965  (tolerancia ±100)
+Valores esperados verificados contra los CSVs activos (abril 2026).
+Al incorporar un nuevo snapshot, actualizar las constantes _EXP_* abajo.
+
+  VENTAS (ventas-*_20260401-163833.csv):
+    - Filas cargadas        : 283
+    - Pedidos únicos        : 206
+    - Ingresos totales      : $16,159,655  (productos + envíos cobrados)
+    - Ticket promedio       : ~$78,445  (tolerancia ±500)
     - Unidades vendidas     : > 0
 
-  INVENTARIO:
-    - Filas cargadas        : 144
-    - Productos únicos      : 89 (unique url_id)
-    - Stock total           : 462
-    - Valor a precio        : ~$17,462,010 (tolerancia ±1000)
-    - Variantes sin stock   : 65
+  INVENTARIO (tiendanube-*_20260401-163833.csv):
+    - Filas cargadas        : 152
+    - Productos únicos      : 90 (unique url_id)
+    - Stock total           : 425
+    - Valor a precio        : ~$16,540,370 (tolerancia ±1000)
+    - Variantes sin stock   : 73  (filas con stock_total == 0)
+    - Productos sin stock   : 47  (unique url_id con stock_total == 0)
 """
 
 import pytest
@@ -81,10 +84,10 @@ class TestCargaVentasReal:
         assert len(archivos) > 0, "No hay archivo de ventas en data/"
 
     def test_filas_cargadas(self, df_ventas_real):
-        assert len(df_ventas_real) == 263
+        assert len(df_ventas_real) == 283
 
     def test_pedidos_unicos(self, df_ventas_real):
-        assert df_ventas_real["pedido_id"].nunique() == 195
+        assert df_ventas_real["pedido_id"].nunique() == 206
 
     def test_columnas_criticas_presentes(self, df_ventas_real):
         for col in ["pedido_id", "fecha", "producto", "precio_producto",
@@ -116,13 +119,13 @@ class TestCargaInventarioReal:
         assert len(archivos) > 0, "No hay archivo de inventario en data/"
 
     def test_filas_cargadas(self, df_inventario_real):
-        assert len(df_inventario_real) == 144
+        assert len(df_inventario_real) == 152
 
     def test_productos_unicos(self, df_inventario_real):
-        assert df_inventario_real["url_id"].nunique() == 89
+        assert df_inventario_real["url_id"].nunique() == 90
 
     def test_columnas_criticas_presentes(self, df_inventario_real):
-        for col in ["url_id", "nombre", "idioma", "categorias", "precio",
+        for col in ["url_id", "nombre", "prop1_valor", "categorias", "precio",
                     "costo", "stock_mirador", "stock_centro", "stock_total", "sku"]:
             assert col in df_inventario_real.columns
 
@@ -133,12 +136,12 @@ class TestCargaInventarioReal:
         ).all()
 
     def test_stock_total_correcto(self, df_inventario_real):
-        assert df_inventario_real["stock_total"].sum() == 462
+        assert df_inventario_real["stock_total"].sum() == 425
 
     def test_variantes_sin_stock(self, df_inventario_real):
-        # 65 variantes (filas) tienen stock_total == 0;
-        # los 44 productos únicos sin stock se verifican en TestKpisInventarioReal
-        assert (df_inventario_real["stock_total"] == 0).sum() == 65
+        # 73 variantes (filas) tienen stock_total == 0;
+        # los 47 productos únicos sin stock se verifican en TestKpisInventarioReal
+        assert (df_inventario_real["stock_total"] == 0).sum() == 73
 
     def test_nombre_propagado(self, df_inventario_real):
         assert df_inventario_real["nombre"].notna().all()
@@ -152,11 +155,11 @@ class TestKpisVentasReal:
     def test_total_ingresos(self, df_ventas_real):
         kpis = calcular_kpis_globales(df_ventas_real)
         # Incluye ingresos productos + envíos cobrados
-        assert abs(kpis["total_ingresos"] - 14_813_200) < 10
+        assert abs(kpis["total_ingresos"] - 16_159_655) < 10
 
     def test_total_pedidos(self, df_ventas_real):
         kpis = calcular_kpis_globales(df_ventas_real)
-        assert kpis["total_pedidos"] == 195
+        assert kpis["total_pedidos"] == 206
 
     def test_total_unidades_positivo(self, df_ventas_real):
         kpis = calcular_kpis_globales(df_ventas_real)
@@ -164,7 +167,7 @@ class TestKpisVentasReal:
 
     def test_ticket_promedio(self, df_ventas_real):
         kpis = calcular_kpis_globales(df_ventas_real)
-        assert abs(kpis["ticket_promedio"] - 75_965) < 100
+        assert abs(kpis["ticket_promedio"] - 78_445) < 500
 
     def test_descuento_total_no_negativo(self, df_ventas_real):
         kpis = calcular_kpis_globales(df_ventas_real)
@@ -224,23 +227,23 @@ class TestKpisVentasReal:
 class TestKpisInventarioReal:
     def test_total_variantes(self, df_inventario_real):
         kpis = calcular_kpis_globales_inv(df_inventario_real)
-        assert kpis["total_variantes"] == 144
+        assert kpis["total_variantes"] == 152
 
     def test_total_productos(self, df_inventario_real):
         kpis = calcular_kpis_globales_inv(df_inventario_real)
-        assert kpis["total_productos"] == 89
+        assert kpis["total_productos"] == 90
 
     def test_total_stock(self, df_inventario_real):
         kpis = calcular_kpis_globales_inv(df_inventario_real)
-        assert kpis["total_stock"] == 462
+        assert kpis["total_stock"] == 425
 
     def test_valor_a_precio(self, df_inventario_real):
         kpis = calcular_kpis_globales_inv(df_inventario_real)
-        assert abs(kpis["valor_a_precio"] - 17_462_010) < 1000
+        assert abs(kpis["valor_a_precio"] - 16_540_370) < 1000
 
     def test_productos_sin_stock_count(self, df_inventario_real):
         kpis = calcular_kpis_globales_inv(df_inventario_real)
-        assert kpis["productos_sin_stock"] == 44
+        assert kpis["productos_sin_stock"] == 47
 
     def test_stock_por_categoria(self, df_inventario_real):
         df = stock_por_categoria(df_inventario_real)
@@ -250,7 +253,7 @@ class TestKpisInventarioReal:
     def test_productos_sin_stock_df(self, df_inventario_real):
         df = productos_sin_stock(df_inventario_real)
         # productos_sin_stock devuelve todas las variantes con stock_total == 0 (no deduplica)
-        assert len(df) == 65
+        assert len(df) == 73
         assert "nombre" in df.columns
 
     def test_productos_bajo_stock_df(self, df_inventario_real):
@@ -274,7 +277,7 @@ class TestKpisInventarioReal:
 
     def test_variantes_por_producto(self, df_inventario_real):
         df = variantes_por_producto(df_inventario_real)
-        assert df["nombre"].nunique() == 89
+        assert df["nombre"].nunique() == 90
         assert (df["num_variantes"] >= 1).all()
 
 

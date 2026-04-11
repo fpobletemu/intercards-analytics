@@ -3,7 +3,6 @@ REM Script para lanzar Intercards Analytics
 REM Doble click en este archivo o ejecutar desde la carpeta intercards_app/
 
 set SCRIPT_DIR=%~dp0
-set VENV=%SCRIPT_DIR%..\. venv\Scripts\python.exe
 
 REM Intentar encontrar el python del venv
 set PYTHON=%SCRIPT_DIR%..\.venv\Scripts\python.exe

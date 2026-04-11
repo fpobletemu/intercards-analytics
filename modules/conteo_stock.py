@@ -36,11 +36,11 @@ from modules.utils import (
 # Constantes
 # ---------------------------------------------------------------------------
 
-_COLS_VARIANTES = ["idioma", "prop2_valor", "prop3_valor"]
+_COLS_VARIANTES = ["prop1_valor", "prop2_valor", "prop3_valor"]
 
 # Maps variant value column → property name column in df_inv
 _VARIANTE_NOMBRE_COL = {
-    "idioma":     "prop1_nombre",
+    "prop1_valor": "prop1_nombre",
     "prop2_valor": "prop2_nombre",
     "prop3_valor": "prop3_nombre",
 }
@@ -147,7 +147,7 @@ def parsear_conteo(contenido: bytes) -> pd.DataFrame:
 
 def sugerir_nombre(
     nombre: str,
-    idioma: str,
+    prop1_valor: str,
     nombres_inv: list[str],
     umbral: float = 0.5,
 ) -> tuple[str, float] | None:
@@ -155,7 +155,7 @@ def sugerir_nombre(
 
     Args:
         nombre: nombre del producto del conteo.
-        idioma: idioma del producto del conteo (se ignora para el matching).
+        prop1_valor: valor de propiedad 1 del conteo (se ignora para el matching).
         nombres_inv: lista de nombres únicos del inventario.
         umbral: similitud mínima (0-1) para considerar una sugerencia.
 
@@ -219,7 +219,7 @@ def validar_matching(
         sugerencias = []
         scores = []
         for _, row in unmatched.iterrows():
-            resultado = sugerir_nombre(row["nombre"], row.get("idioma", ""), nombres_inv)
+            resultado = sugerir_nombre(row["nombre"], row.get("prop1_valor", ""), nombres_inv)
             if resultado:
                 sugerencias.append(resultado[0])
                 scores.append(round(resultado[1] * 100))
