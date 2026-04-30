@@ -194,7 +194,13 @@ class SinglesNuevosDB:
     def agregar(self, row: dict, snapshot_id: int = 0) -> int:
         """Inserta un nuevo single. Retorna el id generado."""
         cols = [c for c in self._COLS if c not in ("id",)]
-        vals = [row.get(c, _DEFAULTS_NUEVO.get(c, "")) for c in cols]
+        vals = []
+        for c in cols:
+            v = row.get(c, _DEFAULTS_NUEVO.get(c, ""))
+            default = _DEFAULTS_NUEVO.get(c, "")
+            if v is None or (isinstance(v, float) and pd.isna(v)):
+                v = default
+            vals.append(v)
         placeholders = ", ".join("?" for _ in cols)
         col_names    = ", ".join(cols)
         with _get_conn() as conn:
@@ -249,7 +255,13 @@ class SinglesNuevosDB:
                 row_dict.pop("stock_total", None)
                 row_dict.pop("id", None)
                 cols = [c for c in self._COLS if c not in ("id",)]
-                vals = [row_dict.get(c, _DEFAULTS_NUEVO.get(c, "")) for c in cols]
+                vals = []
+                for c in cols:
+                    v = row_dict.get(c, _DEFAULTS_NUEVO.get(c, ""))
+                    default = _DEFAULTS_NUEVO.get(c, "")
+                    if v is None or (isinstance(v, float) and pd.isna(v)):
+                        v = default
+                    vals.append(v)
                 placeholders = ", ".join("?" for _ in cols)
                 col_names    = ", ".join(cols)
                 conn.execute(
@@ -535,6 +547,12 @@ def _parse_plantilla_upload(
         if not str(row_d.get("tags", "")).strip():
             row_d["tags"] = _DEFAULTS_NUEVO["tags"]
 
+        # Sanitizar campos de texto opcionales que pueden llegar como NaN cuando la celda está vacía
+        for txt_col in ["prop2_nombre", "prop2_valor", "prop3_nombre", "prop3_valor"]:
+            v = row_d.get(txt_col)
+            if v is None or (isinstance(v, float) and pd.isna(v)):
+                row_d[txt_col] = _DEFAULTS_NUEVO.get(txt_col, "")
+
         # Columnas de persistencia que pueden no estar en la plantilla
         for extra in ["mostrar_tienda", "envio_sin_cargo", "es_fisico",
                       "seo_titulo", "seo_descripcion", "marca", "mpn", "sexo", "rango_edad"]:
@@ -620,7 +638,7 @@ def render_singles(
 
     # =================== TAB: CARGA MASIVA ===================================
     with _t_carga:
-        _render_carga_masiva(db_nuevos, df_singles, snapshot_id)
+        _render_carga_masiva(db_nuevos, df_singles, snapshot_id, df_inventario=df_inventario)
 
     # =================== TAB: ESTADÍSTICAS ===================================
     with _t_stats:
@@ -691,34 +709,38 @@ def _render_diff_panel(cambios: list[dict], key_prefix: str) -> tuple[bool, bool
     return confirmar, descartar
 
 
+def _single_key(row) -> tuple:
+    """Clave compuesta (nombre, prop1_valor, prop2_valor, prop3_valor) para identificar variantes."""
+    return (
+        str(row.get("nombre", "")).strip().lower(),
+        str(row.get("prop1_valor", "")).strip().lower(),
+        str(row.get("prop2_valor", "")).strip().lower(),
+        str(row.get("prop3_valor", "")).strip().lower(),
+    )
+
+
 def _categorizar_bulk(
     df_incoming: pd.DataFrame,
     df_nuevos_db: pd.DataFrame,
     df_singles_inv: pd.DataFrame,
 ) -> dict[str, pd.DataFrame]:
     """
-    Clasifica las filas entrantes por clave (nombre + prop1_valor):
-    - 'nuevas':          no están en la DB de la app ni en el inventario
-    - 'actualizaciones': ya están en singles_nuevos DB (se actualizarían)
-    - 'ya_en_inventario': ya existen en el inventario cargado (se omiten)
+    Clasifica las filas entrantes por clave (nombre + prop1_valor + prop2_valor + prop3_valor):
+    - 'nuevas':           no están en la DB de la app ni en el inventario
+    - 'actualizaciones':  ya están en singles_nuevos DB (se actualizarían)
+    - 'ya_en_inventario': ya existen en el inventario cargado
     """
-    def _k(row: pd.Series) -> tuple:
-        return (
-            str(row.get("nombre", "")).strip().lower(),
-            str(row.get("prop1_valor", "")).strip().lower(),
-        )
-
     nue_keys: set = set()
     if not df_nuevos_db.empty and "nombre" in df_nuevos_db.columns:
-        nue_keys = {_k(r) for _, r in df_nuevos_db.iterrows()}
+        nue_keys = {_single_key(r) for _, r in df_nuevos_db.iterrows()}
 
     inv_keys: set = set()
     if not df_singles_inv.empty and "nombre" in df_singles_inv.columns:
-        inv_keys = {_k(r) for _, r in df_singles_inv.iterrows()}
+        inv_keys = {_single_key(r) for _, r in df_singles_inv.iterrows()}
 
     nuevas, actualizaciones, ya_en_inv = [], [], []
     for _, row in df_incoming.iterrows():
-        k = _k(row)
+        k = _single_key(row)
         if k in inv_keys:
             ya_en_inv.append(row)
         elif k in nue_keys:
@@ -1237,6 +1259,7 @@ def _render_carga_masiva(
     db_nuevos: SinglesNuevosDB,
     df_singles: pd.DataFrame,
     snapshot_id: int,
+    df_inventario: Optional[pd.DataFrame] = None,
 ) -> None:
     """
     Sub-tab: descarga la plantilla CSV y permite importar varios singles de una vez.
@@ -1309,23 +1332,21 @@ def _render_carga_masiva(
     # ─── PASO 3: Revisión de cambios ────────────────────────────────────────
     st.markdown("#### 3️⃣ Revisión de cambios")
 
-    cat = _categorizar_bulk(df_parsed, df_nuevos_db, df_singles)
-    n_nuevas  = len(cat["nuevas"])
-    n_dup_inv = len(cat["ya_en_inventario"])
+    cat      = _categorizar_bulk(df_parsed, df_nuevos_db, df_singles)
+    n_nuevas = len(cat["nuevas"])
 
-    # Pre-calcular diffs para separar actualizaciones REALES de sin-cambios
+    # Lookups para matching eficiente
+    nuevos_db_map    = {_single_key(r): r    for _, r in df_nuevos_db.iterrows()} if not df_nuevos_db.empty else {}
+    nuevos_db_id_map = {_single_key(r): int(r["id"]) for _, r in df_nuevos_db.iterrows()} if not df_nuevos_db.empty else {}
+
+    # Diffs para actualizaciones (ya en singles_nuevos DB)
     cambios_upd: list[dict] = []
     rows_sin_cambios: list[pd.Series] = []
     for _, row_new in cat["actualizaciones"].iterrows():
-        nombre_k = str(row_new.get("nombre", "")).strip().lower()
-        prop1_k  = str(row_new.get("prop1_valor", "")).strip().lower()
-        match = df_nuevos_db[
-            (df_nuevos_db["nombre"].str.strip().str.lower() == nombre_k) &
-            (df_nuevos_db["prop1_valor"].str.strip().str.lower() == prop1_k)
-        ]
-        if match.empty:
+        k       = _single_key(row_new)
+        row_old = nuevos_db_map.get(k)
+        if row_old is None:
             continue
-        row_old = match.iloc[0]
         fila_nombre = str(row_new.get("nombre", ""))
         diffs_fila = []
         for col in [c for c in _PLANTILLA_COLS_ORDEN
@@ -1340,21 +1361,59 @@ def _render_carga_masiva(
         else:
             rows_sin_cambios.append(row_new)
 
-    n_updates     = len({c["fila"] for c in cambios_upd})  # productos únicos con cambios reales
-    n_sin_cambios = len(rows_sin_cambios)
+    # Diffs para ya_en_inventario (ya en CSV de inventario)
+    _KEY_COLS = {"nombre", "prop1_valor", "prop2_valor", "prop3_valor"}
+    inv_map: dict = {}
+    if not df_singles.empty:
+        inv_map = {_single_key(r): (idx, r) for idx, r in df_singles.iterrows()}
 
-    m1, m2, m3, m4 = st.columns(4)
+    _cols_cmp_inv = [c for c in _PLANTILLA_COLS_ORDEN
+                     if c in df_singles.columns and c not in _KEY_COLS]
+    cambios_inv_exist: list[dict] = []
+    rows_inv_sin_cambios: list[pd.Series] = []
+    for _, row_new in cat["ya_en_inventario"].iterrows():
+        k      = _single_key(row_new)
+        result = inv_map.get(k)
+        if result is None:
+            rows_inv_sin_cambios.append(row_new)
+            continue
+        orig_idx, row_old = result
+        fila_nombre = str(row_new.get("nombre", ""))
+        diffs_fila = []
+        for col in _cols_cmp_inv:
+            antes   = row_old.get(col, "")
+            despues = row_new.get(col, "")
+            if _fmt_val(antes) != _fmt_val(despues):
+                diffs_fila.append({
+                    "fila": fila_nombre, "campo": col,
+                    "antes": antes, "despues": despues,
+                    "orig_index": orig_idx,
+                })
+        if diffs_fila:
+            cambios_inv_exist.extend(diffs_fila)
+        else:
+            rows_inv_sin_cambios.append(row_new)
+
+    n_updates         = len({c["fila"] for c in cambios_upd})
+    n_sin_cambios     = len(rows_sin_cambios)
+    n_inv_updates     = len({c["fila"] for c in cambios_inv_exist})
+    n_inv_sin_cambios = len(rows_inv_sin_cambios)
+
+    m1, m2, m3, m4, m5 = st.columns(5)
     with m1:
         st.metric("🆕 Singles nuevos", n_nuevas)
     with m2:
-        st.metric("✏️ Con cambios reales", n_updates,
-                  help="Ya guardados en la app — tienen al menos un campo modificado")
+        st.metric("✏️ Actualizar (app)", n_updates,
+                  help="Ya en la app — tienen al menos un campo modificado")
     with m3:
-        st.metric("✅ Sin cambios (ignorados)", n_sin_cambios,
-                  help="Ya guardados en la app con los mismos valores — no se vuelven a procesar")
+        st.metric("📦 Actualizar (inventario)", n_inv_updates,
+                  help="Ya en el CSV de inventario — tienen al menos un campo modificado")
     with m4:
-        st.metric("📦 Ya en inventario (ignorados)", n_dup_inv,
-                  help="Ya existen en el inventario cargado — no se vuelven a agregar")
+        st.metric("✅ Sin cambios (app)", n_sin_cambios,
+                  help="Ya en la app con los mismos valores — se omiten")
+    with m5:
+        st.metric("✅ Sin cambios (inv)", n_inv_sin_cambios,
+                  help="Ya en el inventario con los mismos valores — se omiten")
 
     if n_nuevas > 0:
         with st.expander(f"🆕 {n_nuevas} singles nuevos a agregar", expanded=True):
@@ -1362,21 +1421,26 @@ def _render_carga_masiva(
                          hide_index=True, width="stretch")
 
     if n_updates > 0:
-        with st.expander(f"✏️ {n_updates} singles con cambios reales", expanded=True):
+        with st.expander(f"✏️ {n_updates} a actualizar en la app", expanded=True):
             st.dataframe(_df_diff_resumen(cambios_upd), hide_index=True, width="stretch")
+
+    if n_inv_updates > 0:
+        with st.expander(f"📦 {n_inv_updates} a actualizar en inventario", expanded=True):
+            st.dataframe(_df_diff_resumen(cambios_inv_exist), hide_index=True, width="stretch")
 
     if n_sin_cambios > 0:
         cols_sin = [c for c in cols_prev if c in pd.DataFrame(rows_sin_cambios).columns]
-        with st.expander(f"✅ {n_sin_cambios} ya guardados sin cambios (se omiten)"):
+        with st.expander(f"✅ {n_sin_cambios} ya en app sin cambios (se omiten)"):
             st.dataframe(pd.DataFrame(rows_sin_cambios)[cols_sin],
                          column_config=col_cfg_prev, hide_index=True, width="stretch")
 
-    if n_dup_inv > 0:
-        with st.expander(f"📦 {n_dup_inv} ya en inventario (se omiten)"):
-            st.dataframe(cat["ya_en_inventario"][cols_prev], column_config=col_cfg_prev,
-                         hide_index=True, width="stretch")
+    if n_inv_sin_cambios > 0:
+        cols_inv_sin = [c for c in cols_prev if c in pd.DataFrame(rows_inv_sin_cambios).columns]
+        with st.expander(f"✅ {n_inv_sin_cambios} ya en inventario sin cambios (se omiten)"):
+            st.dataframe(pd.DataFrame(rows_inv_sin_cambios)[cols_inv_sin],
+                         column_config=col_cfg_prev, hide_index=True, width="stretch")
 
-    if n_nuevas == 0 and n_updates == 0:
+    if n_nuevas == 0 and n_updates == 0 and n_inv_updates == 0:
         st.info("ℹ️ No hay cambios para aplicar: todos los singles del archivo ya existen sin modificaciones.")
         return
 
@@ -1392,7 +1456,7 @@ def _render_carga_masiva(
     c1, c2, _ = st.columns([1, 1, 3])
     with c1:
         confirmar_bulk = st.button(
-            f"✅ Confirmar ({n_nuevas} nuevos + {n_updates} con cambios)",
+            f"✅ Confirmar ({n_nuevas} nuevos, {n_updates} app, {n_inv_updates} inv)",
             type="primary", key="sg_import_btn",
         )
     with c2:
@@ -1403,42 +1467,52 @@ def _render_carga_masiva(
         return
 
     if confirmar_bulk:
-        # Agregar filas nuevas
+        # 1. Agregar filas nuevas
         for _, row in cat["nuevas"].iterrows():
             row_d = row.to_dict()
             row_d["snapshot_id"] = snapshot_id
             row_d.pop("stock_total", None)
             db_nuevos.agregar(row_d, snapshot_id)
 
-        # Actualizar solo los que tienen cambios reales
+        # 2. Actualizar en singles_nuevos DB los que tienen cambios reales
         nombres_con_cambios = {c["fila"] for c in cambios_upd}
         for _, row_new in cat["actualizaciones"].iterrows():
             fila_nombre = str(row_new.get("nombre", ""))
             if fila_nombre not in nombres_con_cambios:
-                continue  # sin cambios reales → omitir
-            nombre_k = str(row_new.get("nombre", "")).strip().lower()
-            prop1_k  = str(row_new.get("prop1_valor", "")).strip().lower()
-            match = df_nuevos_db[
-                (df_nuevos_db["nombre"].str.strip().str.lower() == nombre_k) &
-                (df_nuevos_db["prop1_valor"].str.strip().str.lower() == prop1_k)
-            ]
-            if match.empty:
                 continue
-            row_id = int(match.iloc[0]["id"])
+            k      = _single_key(row_new)
+            row_id = nuevos_db_id_map.get(k)
+            if row_id is None:
+                continue
             for col in [c for c in _PLANTILLA_COLS_ORDEN if c in df_nuevos_db.columns]:
                 db_nuevos.actualizar(row_id, col,
                                      row_new.get(col, _DEFAULTS_NUEVO.get(col, "")))
 
-        total = n_nuevas + n_updates
-        # Sincronizar inventario general con los singles importados
+        # 3. Actualizar en inventario los ya_en_inventario con cambios reales
+        if cambios_inv_exist and "df_inv_editado" in st.session_state:
+            _dfe = st.session_state["df_inv_editado"]
+            for c in cambios_inv_exist:
+                orig_i = c.get("orig_index")
+                if orig_i is not None and orig_i in _dfe.index:
+                    _dfe.at[orig_i, c["campo"]] = c["despues"]
+            if "stock_mirador" in _dfe.columns and "stock_centro" in _dfe.columns:
+                _dfe["stock_total"] = (
+                    _dfe["stock_mirador"].fillna(0) + _dfe["stock_centro"].fillna(0)
+                ).astype(int)
+            st.session_state["df_inv_editado"] = _dfe
+            if df_inventario is not None:
+                from modules.database import InventarioEditsDB
+                InventarioEditsDB().guardar(df_inventario, _dfe, snapshot_id)
+
+        total = n_nuevas + n_updates + n_inv_updates
         if "df_inv_editado" in st.session_state:
             st.session_state["df_inv_editado"] = aplicar_singles_nuevos(
                 st.session_state["df_inv_editado"], snapshot_id
             )
         st.success(
-            f"✅ **{total}** single(s) importado(s) correctamente "
-            f"({n_nuevas} nuevos, {n_updates} actualizados). "
-            "Los cambios están guardados en la base de datos."
+            f"✅ **{total}** single(s) procesado(s): "
+            f"{n_nuevas} nuevos, {n_updates} actualizados (app), {n_inv_updates} actualizados (inventario). "
+            "Los cambios están guardados."
         )
         st.rerun()
 
@@ -1531,20 +1605,13 @@ def _singles_modificados(
         if c in df_editado.columns and c in df_original.columns
     ]
 
-    # Construir lookup original por clave compuesta
-    def _k(r: pd.Series) -> tuple:
-        return (
-            str(r.get("nombre", "")).strip().lower(),
-            str(r.get("prop1_valor", "")).strip().lower(),
-        )
-
     orig_map: dict[tuple, pd.Series] = {
-        _k(row): row for _, row in df_original.iterrows()
+        _single_key(row): row for _, row in df_original.iterrows()
     }
 
     modificadas: list[pd.Series] = []
     for _, row in df_editado.iterrows():
-        k = _k(row)
+        k = _single_key(row)
         if k not in orig_map:
             # No estaba en el original → es nueva (incluir)
             modificadas.append(row)
